@@ -234,16 +234,73 @@ export function moveDocumentToFolder(
   id: string,
   targetFolderId: string
 ): ConstructionDocument[] {
+  return moveMultipleDocumentsToFolder([id], targetFolderId);
+}
+
+export function moveMultipleDocumentsToFolder(
+  ids: string[],
+  targetFolderId: string
+): ConstructionDocument[] {
+  const idSet = new Set(ids);
   const docs = getDocuments();
+  const nowIso = new Date().toISOString();
   const nextDocs = docs.map((item) =>
-    item.id === id
+    idSet.has(item.id)
       ? {
           ...item,
           folderId: targetFolderId,
+          updatedAt: nowIso,
+        }
+      : item
+  );
+
+  if (isBrowser()) {
+    window.localStorage.setItem(DOCS_STORAGE_KEY, JSON.stringify(nextDocs));
+  }
+  return nextDocs;
+}
+
+export function restoreDocumentFolders(
+  previousMap: Array<{ id: string; folderId: string | null }>
+): ConstructionDocument[] {
+  const lookup = new Map(previousMap.map((entry) => [entry.id, entry.folderId]));
+  const docs = getDocuments();
+  const nextDocs = docs.map((item) =>
+    lookup.has(item.id)
+      ? {
+          ...item,
+          folderId: lookup.get(item.id) ?? item.folderId,
           updatedAt: new Date().toISOString(),
         }
       : item
   );
+
+  if (isBrowser()) {
+    window.localStorage.setItem(DOCS_STORAGE_KEY, JSON.stringify(nextDocs));
+  }
+  return nextDocs;
+}
+
+export function autoSortDocumentsByTemplate(
+  ids?: string[]
+): ConstructionDocument[] {
+  const folders = getFolders();
+  const docs = getDocuments();
+  const idSet = ids ? new Set(ids) : null;
+  const nowIso = new Date().toISOString();
+
+  const nextDocs = docs.map((item) => {
+    if (idSet && !idSet.has(item.id)) return item;
+    const defaultFolderId = findDefaultFolderIdForTemplate(
+      item.templateId,
+      folders
+    );
+    return {
+      ...item,
+      folderId: defaultFolderId ?? item.folderId,
+      updatedAt: nowIso,
+    };
+  });
 
   if (isBrowser()) {
     window.localStorage.setItem(DOCS_STORAGE_KEY, JSON.stringify(nextDocs));

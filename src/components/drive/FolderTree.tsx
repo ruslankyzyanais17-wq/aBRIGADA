@@ -8,6 +8,7 @@ import {
   FolderOpen,
   FolderPlus,
   HardDrive,
+  MoveRight,
   Pencil,
   Plus,
   Trash2,
@@ -21,12 +22,17 @@ interface FolderTreeProps {
   documents: ConstructionDocument[];
   selectedFolderId: string | null;
   expandedIds: Set<string>;
+  dragOverFolderId: string | null;
+  isDraggingFiles: boolean;
   onSelectFolder: (folderId: string | null) => void;
   onToggleExpand: (folderId: string) => void;
   onCreateRootFolder: () => void;
   onCreateSubfolder: (parentFolder: Folder) => void;
   onRenameFolder: (folder: Folder) => void;
   onDeleteFolder: (folder: Folder) => void;
+  onDragOverFolder: (folderId: string) => void;
+  onDragLeaveFolder: (folderId: string) => void;
+  onDropDocsToFolder: (folderId: string, event: React.DragEvent) => void;
 }
 
 interface FolderTreeNodeProps {
@@ -36,11 +42,15 @@ interface FolderTreeNodeProps {
   documents: ConstructionDocument[];
   selectedFolderId: string | null;
   expandedIds: Set<string>;
+  dragOverFolderId: string | null;
   onSelectFolder: (folderId: string | null) => void;
   onToggleExpand: (folderId: string) => void;
   onCreateSubfolder: (parentFolder: Folder) => void;
   onRenameFolder: (folder: Folder) => void;
   onDeleteFolder: (folder: Folder) => void;
+  onDragOverFolder: (folderId: string) => void;
+  onDragLeaveFolder: (folderId: string) => void;
+  onDropDocsToFolder: (folderId: string, event: React.DragEvent) => void;
 }
 
 function FolderTreeNode({
@@ -50,18 +60,22 @@ function FolderTreeNode({
   documents,
   selectedFolderId,
   expandedIds,
+  dragOverFolderId,
   onSelectFolder,
   onToggleExpand,
   onCreateSubfolder,
   onRenameFolder,
   onDeleteFolder,
+  onDragOverFolder,
+  onDragLeaveFolder,
+  onDropDocsToFolder,
 }: FolderTreeNodeProps) {
   const children = allFolders.filter((f) => f.parentId === folder.id);
   const hasChildren = children.length > 0;
   const isExpanded = expandedIds.has(folder.id);
   const isSelected = selectedFolderId === folder.id;
+  const isDragTarget = dragOverFolderId === folder.id;
 
-  // Count documents in this folder + all nested subfolders
   const subtreeIds = new Set<string>([
     folder.id,
     ...getDescendantFolderIds(folder.id, allFolders),
@@ -74,9 +88,18 @@ function FolderTreeNode({
     <div>
       <div
         onClick={() => onSelectFolder(folder.id)}
+        onDragOver={(e) => {
+          e.preventDefault();
+          e.dataTransfer.dropEffect = "move";
+          onDragOverFolder(folder.id);
+        }}
+        onDragLeave={() => onDragLeaveFolder(folder.id)}
+        onDrop={(e) => onDropDocsToFolder(folder.id, e)}
         style={{ paddingLeft: `${8 + depth * 14}px` }}
-        className={`group flex items-center justify-between gap-1 pr-1.5 py-1.5 rounded-lg cursor-pointer transition-colors ${
-          isSelected
+        className={`group flex items-center justify-between gap-1 pr-1.5 py-1.5 rounded-lg cursor-pointer transition-all ${
+          isDragTarget
+            ? "bg-sky-100 text-navy-950 ring-2 ring-navy-700 shadow-sm"
+            : isSelected
             ? "bg-navy-900 text-white shadow-sm"
             : "text-graphite-700 hover:bg-graphite-100 hover:text-navy-950"
         }`}
@@ -91,7 +114,7 @@ function FolderTreeNode({
             aria-label={isExpanded ? "Свернуть папку" : "Развернуть папку"}
             className={`w-4 h-4 flex items-center justify-center rounded shrink-0 ${
               hasChildren
-                ? isSelected
+                ? isSelected && !isDragTarget
                   ? "hover:bg-white/15 text-navy-200"
                   : "hover:bg-graphite-200 text-graphite-500"
                 : "opacity-0 pointer-events-none"
@@ -104,10 +127,14 @@ function FolderTreeNode({
             )}
           </button>
 
-          {isSelected || isExpanded ? (
+          {isSelected || isExpanded || isDragTarget ? (
             <FolderOpen
               className={`w-4 h-4 shrink-0 ${
-                isSelected ? "text-sky-300" : "text-navy-700"
+                isDragTarget
+                  ? "text-navy-900"
+                  : isSelected
+                  ? "text-sky-300"
+                  : "text-navy-700"
               }`}
             />
           ) : (
@@ -120,20 +147,26 @@ function FolderTreeNode({
         </div>
 
         <div className="flex items-center gap-0.5 shrink-0">
-          <span
-            className={`text-[10.5px] font-semibold px-1.5 py-0.5 rounded-full ${
-              isSelected
-                ? "bg-white/15 text-white"
-                : "bg-graphite-100 text-graphite-500 group-hover:bg-white"
-            }`}
-          >
-            {docCount}
-          </span>
+          {isDragTarget ? (
+            <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-navy-900 text-white">
+              Сюда
+            </span>
+          ) : (
+            <span
+              className={`text-[10.5px] font-semibold px-1.5 py-0.5 rounded-full ${
+                isSelected
+                  ? "bg-white/15 text-white"
+                  : "bg-graphite-100 text-graphite-500 group-hover:bg-white"
+              }`}
+            >
+              {docCount}
+            </span>
+          )}
 
           <ContextMenu
             ariaLabel={`Действия для папки ${folder.name}`}
             buttonClassName={
-              isSelected
+              isSelected && !isDragTarget
                 ? "text-navy-200 hover:text-white hover:bg-white/15 p-1"
                 : "opacity-0 group-hover:opacity-100 focus:opacity-100 p-1"
             }
@@ -171,11 +204,15 @@ function FolderTreeNode({
               documents={documents}
               selectedFolderId={selectedFolderId}
               expandedIds={expandedIds}
+              dragOverFolderId={dragOverFolderId}
               onSelectFolder={onSelectFolder}
               onToggleExpand={onToggleExpand}
               onCreateSubfolder={onCreateSubfolder}
               onRenameFolder={onRenameFolder}
               onDeleteFolder={onDeleteFolder}
+              onDragOverFolder={onDragOverFolder}
+              onDragLeaveFolder={onDragLeaveFolder}
+              onDropDocsToFolder={onDropDocsToFolder}
             />
           ))}
         </div>
@@ -189,12 +226,17 @@ export function FolderTree({
   documents,
   selectedFolderId,
   expandedIds,
+  dragOverFolderId,
+  isDraggingFiles,
   onSelectFolder,
   onToggleExpand,
   onCreateRootFolder,
   onCreateSubfolder,
   onRenameFolder,
   onDeleteFolder,
+  onDragOverFolder,
+  onDragLeaveFolder,
+  onDropDocsToFolder,
 }: FolderTreeProps) {
   const rootFolders = folders.filter((f) => f.parentId === null);
 
@@ -218,8 +260,16 @@ export function FolderTree({
         </button>
       </div>
 
+      {/* Drag & Drop Live Hint */}
+      {isDraggingFiles && (
+        <div className="mx-2.5 mt-2.5 px-2.5 py-2 rounded-lg bg-sky-50 border border-sky-200 text-[11px] font-semibold text-navy-900 flex items-center gap-1.5">
+          <MoveRight className="w-3.5 h-3.5 text-navy-700 shrink-0" />
+          <span>Отпустите файл на нужной папке</span>
+        </div>
+      )}
+
       {/* Tree Navigation */}
-      <div className="p-2.5 pb-28 space-y-1 max-h-[calc(100vh-260px)] overflow-y-auto">
+      <div className="p-2.5 pb-28 space-y-1 max-h-[calc(100vh-270px)] overflow-y-auto">
         {/* All Documents Root Item */}
         <button
           type="button"
@@ -252,7 +302,7 @@ export function FolderTree({
         </button>
 
         <div className="pt-2 pb-1 px-2 text-[10px] font-semibold uppercase tracking-wider text-graphite-400">
-          Папки и разделы
+          Папки и разделы (Drag & Drop)
         </div>
 
         {/* Recursive Folder Tree */}
@@ -266,14 +316,23 @@ export function FolderTree({
               documents={documents}
               selectedFolderId={selectedFolderId}
               expandedIds={expandedIds}
+              dragOverFolderId={dragOverFolderId}
               onSelectFolder={onSelectFolder}
               onToggleExpand={onToggleExpand}
               onCreateSubfolder={onCreateSubfolder}
               onRenameFolder={onRenameFolder}
               onDeleteFolder={onDeleteFolder}
+              onDragOverFolder={onDragOverFolder}
+              onDragLeaveFolder={onDragLeaveFolder}
+              onDropDocsToFolder={onDropDocsToFolder}
             />
           ))}
         </div>
+      </div>
+
+      {/* Subtle Drag Hint Footer */}
+      <div className="px-3 py-2 border-t border-graphite-100 bg-graphite-50/60 rounded-b-xl text-[10.5px] text-graphite-500">
+        Перетаскивайте файлы на папки слева или меняйте папку прямо в таблице
       </div>
     </aside>
   );

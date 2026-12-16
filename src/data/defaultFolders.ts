@@ -121,3 +121,37 @@ export function getInheritedTemplateType(
   }
   return null;
 }
+
+export interface FlattenedFolderOption {
+  folder: Folder;
+  depth: number;
+  label: string;
+}
+
+/**
+ * Flattens folders into depth-first order with readable indentation for `<select>` controls.
+ */
+export function getFlattenedFolderOptions(
+  folders: Folder[]
+): FlattenedFolderOption[] {
+  const result: FlattenedFolderOption[] = [];
+  const visited = new Set<string>();
+
+  const walk = (parentId: string | null, depth: number) => {
+    const children = folders.filter((f) => f.parentId === parentId);
+    for (const child of children) {
+      if (visited.has(child.id)) continue;
+      visited.add(child.id);
+      const prefix = depth === 0 ? "" : `${"— ".repeat(depth)}`;
+      result.push({
+        folder: child,
+        depth,
+        label: `${prefix}${child.name}`,
+      });
+      walk(child.id, depth + 1);
+    }
+  };
+
+  walk(null, 0);
+  return result;
+}
