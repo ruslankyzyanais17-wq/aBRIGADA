@@ -480,10 +480,10 @@ export function FileManager() {
   const handleSelectTemplateForNewDoc = (templateId: DocumentTemplateId) => {
     setActiveModal(null);
     const url = selectedFolderId
-      ? `/constructor?template=${templateId}&folderId=${encodeURIComponent(
+      ? `/editor?template=${templateId}&folderId=${encodeURIComponent(
           selectedFolderId
         )}`
-      : `/constructor?template=${templateId}`;
+      : `/editor?template=${templateId}`;
     router.push(url);
   };
 

@@ -14,7 +14,7 @@ function isTemplateId(value: string | null): value is DocumentTemplateId {
   );
 }
 
-function ConstructorWithParams() {
+function EditorWithParams() {
   const searchParams = useSearchParams();
   const templateParam = searchParams.get("template");
   const folderIdParam = searchParams.get("folderId");
@@ -31,7 +31,7 @@ function ConstructorWithParams() {
   );
 }
 
-export default function ConstructorPage() {
+export default function EditorPage() {
   return (
     <Suspense
       fallback={
@@ -40,7 +40,7 @@ export default function ConstructorPage() {
         </div>
       }
     >
-      <ConstructorWithParams />
+      <EditorWithParams />
     </Suspense>
   );
 }

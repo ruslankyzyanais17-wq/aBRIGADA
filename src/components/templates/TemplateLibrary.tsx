@@ -99,7 +99,7 @@ export function TemplateLibrary() {
                   Формат A4 • AI ПТО • ЭЦП NCALayer
                 </span>
                 <Link
-                  href={`/constructor?template=${template.id}`}
+                  href={`/editor?template=${template.id}`}
                   className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-sm font-medium transition-colors ${
                     template.isPrimary
                       ? "bg-navy-900 text-white hover:bg-navy-800"

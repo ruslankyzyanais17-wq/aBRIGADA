@@ -35,10 +35,10 @@ const NAV_ITEMS: NavItem[] = [
     matchPrefix: "/templates",
   },
   {
-    href: "/constructor?template=aosr",
+    href: "/editor?template=aosr",
     label: "Конструктор (АОСР)",
     icon: FilePlus2,
-    matchPrefix: "/constructor",
+    matchPrefix: "/editor",
   },
 ];
 
@@ -54,7 +54,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     if (item.matchPrefix) {
       return (
         pathname.startsWith(item.matchPrefix) ||
-        (item.matchPrefix === "/constructor" && pathname.startsWith("/documents"))
+        (item.matchPrefix === "/editor" && pathname.startsWith("/documents"))
       );
     }
     return pathname === item.href;
@@ -136,7 +136,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </div>
 
             <Link
-              href="/constructor?template=aosr"
+              href="/editor?template=aosr"
               className="hidden sm:inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-navy-900 text-white text-sm font-medium hover:bg-navy-800 transition-colors shadow-sm"
             >
               <FilePlus2 className="w-4 h-4" />
