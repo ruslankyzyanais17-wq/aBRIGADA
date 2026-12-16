@@ -25,7 +25,7 @@ interface NavItem {
 const NAV_ITEMS: NavItem[] = [
   {
     href: "/",
-    label: "Реестр документов",
+    label: "Файловый менеджер",
     icon: FolderKanban,
   },
   {

@@ -17,11 +17,18 @@ function isTemplateId(value: string | null): value is DocumentTemplateId {
 function ConstructorWithParams() {
   const searchParams = useSearchParams();
   const templateParam = searchParams.get("template");
+  const folderIdParam = searchParams.get("folderId");
+
   const initialTemplateId: DocumentTemplateId = isTemplateId(templateParam)
     ? templateParam
     : "aosr";
 
-  return <DocumentConstructor initialTemplateId={initialTemplateId} />;
+  return (
+    <DocumentConstructor
+      initialTemplateId={initialTemplateId}
+      initialFolderId={folderIdParam}
+    />
+  );
 }
 
 export default function ConstructorPage() {

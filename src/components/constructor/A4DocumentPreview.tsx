@@ -17,6 +17,15 @@ const PARTICIPANT_ORDER: ParticipantRole[] = [
   "authorSupervision",
 ];
 
+const ACT_INTRO_ACTION: Record<ConstructionDocument["templateId"], string> = {
+  aosr: "произвели осмотр скрытых работ, выполненных подрядной организацией",
+  avr: "произвели приемку выполненных строительно-монтажных работ, произведенных подрядной организацией",
+  structures:
+    "произвели осмотр и промежуточную приемку ответственных конструкций, выполненных подрядной организацией",
+  geodesy:
+    "произвели освидетельствование и приемку геодезической разбивочной основы, подготовленной организацией",
+};
+
 export function A4DocumentPreview({
   document: doc,
   previewRef,
@@ -89,7 +98,7 @@ export function A4DocumentPreview({
           })}
         </div>
         <p className="mt-2 text-[9.5pt] italic">
-          произвели осмотр работ, выполненных подрядной организацией{" "}
+          {ACT_INTRO_ACTION[doc.templateId]}{" "}
           <span className="not-italic font-semibold">
             {doc.participants.contractor.organization || "____________________"}
           </span>

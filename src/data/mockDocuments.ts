@@ -1,4 +1,5 @@
 import { ConstructionDocument, Participant, ParticipantRole } from "@/types/document";
+import { DEFAULT_FOLDER_IDS } from "./defaultFolders";
 
 export function createDefaultParticipants(): Record<ParticipantRole, Participant> {
   return {
@@ -52,6 +53,7 @@ export function createDefaultParticipants(): Record<ParticipantRole, Participant
 export const INITIAL_MOCK_DOCUMENTS: ConstructionDocument[] = [
   {
     id: "doc-aosr-001",
+    folderId: DEFAULT_FOLDER_IDS.aosr,
     number: "АОСР-2026-014",
     templateId: "aosr",
     objectName: "ЖК «Nomad Residence», Блок А (16 этажей)",
@@ -104,6 +106,7 @@ export const INITIAL_MOCK_DOCUMENTS: ConstructionDocument[] = [
   },
   {
     id: "doc-aosr-002",
+    folderId: DEFAULT_FOLDER_IDS.aosr,
     number: "АОСР-2026-019",
     templateId: "aosr",
     objectName: "ЖК «Nomad Residence», Блок А (16 этажей)",
@@ -139,6 +142,7 @@ export const INITIAL_MOCK_DOCUMENTS: ConstructionDocument[] = [
   },
   {
     id: "doc-str-003",
+    folderId: DEFAULT_FOLDER_IDS.structures,
     number: "АППОК-2026-007",
     templateId: "structures",
     objectName: "Бизнес-центр «Alatau Tower», корпус 2",
@@ -166,6 +170,7 @@ export const INITIAL_MOCK_DOCUMENTS: ConstructionDocument[] = [
   },
   {
     id: "doc-geo-004",
+    folderId: DEFAULT_FOLDER_IDS.geodesy,
     number: "ГРО-2026-003",
     templateId: "geodesy",
     objectName: "Общеобразовательная школа на 1200 мест (Комфортная школа)",

@@ -7,9 +7,9 @@ import {
   AlertCircle,
   ArrowLeft,
   Building2,
-  CheckCircle2,
   Download,
   FileText,
+  Folder as FolderIcon,
   Loader2,
   Printer,
   Save,
@@ -21,6 +21,7 @@ import {
   ConstructionDocument,
   DocumentStatus,
   DocumentTemplateId,
+  Folder,
   GenerateDocResponse,
   Participant,
   ParticipantRole,
@@ -31,7 +32,11 @@ import {
   QUICK_WORK_PRESETS,
   TEMPLATE_LIST,
 } from "@/data/templates";
-import { getDocumentById, saveDocument } from "@/lib/storage";
+import {
+  findDefaultFolderIdForTemplate,
+  getFolderBreadcrumbs,
+} from "@/data/defaultFolders";
+import { getDocumentById, getFolders, saveDocument } from "@/lib/storage";
 import { createEmptyDocument, STATUS_META } from "@/lib/utils";
 import { exportA4ElementToPdf } from "@/lib/pdfExport";
 import { ParticipantCard } from "./ParticipantCard";
@@ -40,6 +45,7 @@ import { A4DocumentPreview } from "./A4DocumentPreview";
 interface DocumentConstructorProps {
   documentId?: string;
   initialTemplateId?: DocumentTemplateId;
+  initialFolderId?: string | null;
 }
 
 const PARTICIPANT_ROLES: ParticipantRole[] = [
@@ -52,13 +58,15 @@ const PARTICIPANT_ROLES: ParticipantRole[] = [
 export function DocumentConstructor({
   documentId,
   initialTemplateId = "aosr",
+  initialFolderId = null,
 }: DocumentConstructorProps) {
   const router = useRouter();
   const previewRef = useRef<HTMLDivElement>(null);
 
   const [doc, setDoc] = useState<ConstructionDocument>(() =>
-    createEmptyDocument(initialTemplateId)
+    createEmptyDocument(initialTemplateId, initialFolderId)
   );
+  const [folders, setFolders] = useState<Folder[]>([]);
   const [initialized, setInitialized] = useState(false);
 
   // AI Generation State
@@ -67,30 +75,46 @@ export function DocumentConstructor({
   const [aiMeta, setAiMeta] = useState<{
     mode: "llm" | "mock";
     model: string;
+    docType: DocumentTemplateId;
     matchedScenario?: string;
     normativeCodes: string[];
   } | null>(null);
+  const [templateChangedNotice, setTemplateChangedNotice] = useState(false);
 
-  // Save & Export State
-  const [savedNotice, setSavedNotice] = useState(false);
+  // Export & Zoom State
   const [exportingPdf, setExportingPdf] = useState(false);
   const [previewZoom, setPreviewZoom] = useState<number>(0.78);
 
   useEffect(() => {
+    const loadedFolders = getFolders();
+    setFolders(loadedFolders);
+
     if (documentId) {
       const existing = getDocumentById(documentId);
       if (existing) {
         setDoc(existing);
       } else {
-        setDoc(createEmptyDocument(initialTemplateId));
+        setDoc(createEmptyDocument(initialTemplateId, initialFolderId));
       }
     } else {
-      setDoc(createEmptyDocument(initialTemplateId));
+      setDoc(createEmptyDocument(initialTemplateId, initialFolderId));
     }
     setInitialized(true);
-  }, [documentId, initialTemplateId]);
+  }, [documentId, initialTemplateId, initialFolderId]);
 
   const template = DOCUMENT_TEMPLATES[doc.templateId];
+
+  // Resolve target folder path for display and return navigation
+  const resolvedFolderId =
+    doc.folderId ?? findDefaultFolderIdForTemplate(doc.templateId, folders);
+  const folderBreadcrumbs = getFolderBreadcrumbs(resolvedFolderId, folders);
+  const folderPathLabel =
+    folderBreadcrumbs.length > 0
+      ? folderBreadcrumbs.map((f) => f.name).join(" / ")
+      : "Все документы";
+  const backHref = doc.folderId
+    ? `/?folder=${encodeURIComponent(doc.folderId)}`
+    : "/";
 
   const updateField = <K extends keyof ConstructionDocument>(
     key: K,
@@ -99,6 +123,35 @@ export function DocumentConstructor({
     setDoc((prev) => ({
       ...prev,
       [key]: value,
+    }));
+  };
+
+  const handleTemplateChange = (nextTemplateId: DocumentTemplateId) => {
+    const prefixes: Record<DocumentTemplateId, string> = {
+      aosr: "АОСР",
+      avr: "АВР",
+      structures: "АППОК",
+      geodesy: "ГРО",
+    };
+
+    const hasExistingContent = Boolean(
+      doc.workDescription.trim() ||
+        doc.materials.trim() ||
+        doc.normativeCompliance.trim() ||
+        doc.nextWorkPermission.trim()
+    );
+
+    if (hasExistingContent && nextTemplateId !== doc.templateId) {
+      setTemplateChangedNotice(true);
+    }
+
+    setDoc((prev) => ({
+      ...prev,
+      templateId: nextTemplateId,
+      number: prev.number.replace(
+        /^(АОСР|АВР|АППОК|ГРО)-/,
+        `${prefixes[nextTemplateId]}-`
+      ),
     }));
   };
 
@@ -180,20 +233,21 @@ export function DocumentConstructor({
 
       setDoc((prev) => ({
         ...prev,
-        workDescription: data.workDescription || prev.workDescription,
-        materials: data.materials || prev.materials,
-        normativeCompliance:
-          data.normativeCompliance || prev.normativeCompliance,
-        nextWorkPermission: data.nextWorkPermission || prev.nextWorkPermission,
-        attachments: data.suggestedAttachments || prev.attachments,
+        workDescription: data.workDescription ?? "",
+        materials: data.materials ?? "",
+        normativeCompliance: data.normativeCompliance ?? "",
+        nextWorkPermission: data.nextWorkPermission ?? "",
+        attachments: data.suggestedAttachments ?? "",
       }));
 
       setAiMeta({
         mode: data.mode,
         model: data.model,
+        docType: doc.templateId,
         matchedScenario: data.matchedScenario,
         normativeCodes: data.normativeCodes ?? [],
       });
+      setTemplateChangedNotice(false);
     } catch (err) {
       setAiError(
         err instanceof Error
@@ -206,28 +260,30 @@ export function DocumentConstructor({
   };
 
   const handleSave = () => {
-    saveDocument(doc);
-    setSavedNotice(true);
-    window.setTimeout(() => setSavedNotice(false), 2400);
+    const { savedDoc } = saveDocument(doc);
+    setDoc(savedDoc);
 
-    if (!documentId) {
-      router.replace(`/documents/${doc.id}`);
+    if (savedDoc.folderId) {
+      router.push(`/?folder=${encodeURIComponent(savedDoc.folderId)}`);
+    } else {
+      router.push("/");
     }
   };
 
   const handleExportPdf = async () => {
     setExportingPdf(true);
-    // Persist latest changes before export
-    saveDocument(doc);
+    const { savedDoc } = saveDocument(doc);
+    setDoc(savedDoc);
     await exportA4ElementToPdf(
       previewRef.current,
-      `${doc.number || template.shortTitle}_${doc.date || "document"}.pdf`
+      `${savedDoc.number || template.shortTitle}_${savedDoc.date || "document"}.pdf`
     );
     setExportingPdf(false);
   };
 
   const handlePrint = () => {
-    saveDocument(doc);
+    const { savedDoc } = saveDocument(doc);
+    setDoc(savedDoc);
     window.print();
   };
 
@@ -245,11 +301,12 @@ export function DocumentConstructor({
       <div className="bg-white rounded-xl border border-graphite-200 p-4 shadow-sm flex flex-col lg:flex-row lg:items-center justify-between gap-4 print:hidden">
         <div className="flex items-start sm:items-center gap-3">
           <Link
-            href="/"
-            className="p-2 rounded-lg border border-graphite-200 text-graphite-600 hover:bg-graphite-100 hover:text-navy-900 transition-colors shrink-0"
-            title="Вернуться в реестр"
+            href={backHref}
+            className="inline-flex items-center gap-1.5 px-2.5 py-2 rounded-lg border border-graphite-200 text-xs font-semibold text-graphite-700 hover:bg-graphite-100 hover:text-navy-900 transition-colors shrink-0"
+            title="Вернуться в папку"
           >
             <ArrowLeft className="w-4 h-4" />
+            <span className="hidden sm:inline">Назад</span>
           </Link>
           <div>
             <div className="flex flex-wrap items-center gap-2">
@@ -265,10 +322,17 @@ export function DocumentConstructor({
                 {STATUS_META[doc.status].label}
               </span>
             </div>
-            <p className="text-xs text-graphite-500 mt-0.5">
-              Нормативная основа: {template.standardRef} • Изменения
-              отображаются на бланке А4 в реальном времени
-            </p>
+            <div className="flex flex-wrap items-center gap-2 text-xs text-graphite-500 mt-1">
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-navy-50 text-navy-900 border border-navy-200/70 font-medium">
+                <FolderIcon className="w-3 h-3 text-navy-700" />
+                <span>
+                  {doc.folderId ? "Папка: " : "Автосохранение → "}
+                  {folderPathLabel}
+                </span>
+              </span>
+              <span className="hidden md:inline">•</span>
+              <span>{template.standardRef}</span>
+            </div>
           </div>
         </div>
 
@@ -289,19 +353,10 @@ export function DocumentConstructor({
           <button
             type="button"
             onClick={handleSave}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-graphite-300 bg-white text-xs font-semibold text-graphite-800 hover:bg-graphite-50 transition-colors"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-navy-800/30 bg-navy-50 text-xs font-semibold text-navy-900 hover:bg-navy-100 transition-colors"
           >
-            {savedNotice ? (
-              <>
-                <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                <span className="text-emerald-700">Сохранено</span>
-              </>
-            ) : (
-              <>
-                <Save className="w-4 h-4 text-navy-800" />
-                <span>Сохранить в реестр</span>
-              </>
-            )}
+            <Save className="w-4 h-4 text-navy-800" />
+            <span>Сохранить</span>
           </button>
 
           <button
@@ -356,10 +411,7 @@ export function DocumentConstructor({
                 <select
                   value={doc.templateId}
                   onChange={(e) =>
-                    updateField(
-                      "templateId",
-                      e.target.value as DocumentTemplateId
-                    )
+                    handleTemplateChange(e.target.value as DocumentTemplateId)
                   }
                   className="w-full px-3 py-2 text-sm rounded-lg border border-graphite-300 bg-white focus:outline-none focus:ring-2 focus:ring-navy-800/20 focus:border-navy-800"
                 >
@@ -529,6 +581,18 @@ export function DocumentConstructor({
                 ))}
               </div>
 
+              {templateChangedNotice && (
+                <div className="flex items-start gap-2 rounded-lg bg-amber-50 border border-amber-200 p-3 text-xs text-amber-900">
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600" />
+                  <span>
+                    Вид акта изменен на{" "}
+                    <strong>«{template.title}»</strong>. Нажмите кнопку ниже,
+                    чтобы перегенерировать текстовку под новый вид документа и
+                    наименование работ.
+                  </span>
+                </div>
+              )}
+
               {/* Primary AI Generate Button */}
               <button
                 type="button"
@@ -540,13 +604,17 @@ export function DocumentConstructor({
                   <>
                     <Loader2 className="w-4 h-4 animate-spin" />
                     <span>
-                      AI формирует документ по строительным нормам РК...
+                      AI формирует «{template.shortTitle}» по нормам РК...
                     </span>
                   </>
                 ) : (
                   <>
                     <Sparkles className="w-4 h-4 text-sky-300" />
-                    <span>Заполнить с помощью AI (по нормам РК)</span>
+                    <span>
+                      {doc.workDescription.trim()
+                        ? `Сгенерировать заново под «${template.shortTitle}» (по нормам РК)`
+                        : `Заполнить «${template.shortTitle}» с помощью AI (по нормам РК)`}
+                    </span>
                   </>
                 )}
               </button>
@@ -593,7 +661,7 @@ export function DocumentConstructor({
             <div className="space-y-3.5 pt-2">
               <div>
                 <label className="block text-xs font-semibold text-graphite-800 mb-1">
-                  1. Описание предъявленных к освидетельствованию работ
+                  {template.sectionTitles.workDescription}
                 </label>
                 <textarea
                   rows={4}
@@ -608,8 +676,7 @@ export function DocumentConstructor({
 
               <div>
                 <label className="block text-xs font-semibold text-graphite-800 mb-1">
-                  2. Примененные материалы, конструкции и изделия (с
-                  сертификатами/паспортами)
+                  {template.sectionTitles.materials}
                 </label>
                 <textarea
                   rows={4}
@@ -622,7 +689,7 @@ export function DocumentConstructor({
 
               <div>
                 <label className="block text-xs font-semibold text-graphite-800 mb-1">
-                  3. Соответствие проектной документации и нормативным актам РК
+                  {template.sectionTitles.normativeCompliance}
                 </label>
                 <textarea
                   rows={3}
@@ -637,7 +704,7 @@ export function DocumentConstructor({
 
               <div>
                 <label className="block text-xs font-semibold text-graphite-800 mb-1">
-                  4. Разрешение на производство последующих работ
+                  {template.sectionTitles.nextWorkPermission}
                 </label>
                 <textarea
                   rows={3}

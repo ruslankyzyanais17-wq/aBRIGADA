@@ -75,7 +75,8 @@ export function generateDocumentNumber(templateId: DocumentTemplateId): string {
 }
 
 export function createEmptyDocument(
-  templateId: DocumentTemplateId = "aosr"
+  templateId: DocumentTemplateId = "aosr",
+  folderId: string | null = null
 ): ConstructionDocument {
   const today = new Date().toISOString().slice(0, 10);
   const defaultObj = KZ_CONSTRUCTION_OBJECTS[0];
@@ -83,6 +84,8 @@ export function createEmptyDocument(
 
   return {
     id: `doc-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    folderId,
+    fileName: "",
     number: generateDocumentNumber(templateId),
     templateId,
     objectName: defaultObj.name,
@@ -103,6 +106,16 @@ export function createEmptyDocument(
     createdAt: nowIso,
     updatedAt: nowIso,
   };
+}
+
+export function getDocumentDisplayName(doc: ConstructionDocument): string {
+  if (doc.fileName && doc.fileName.trim()) {
+    return doc.fileName.trim();
+  }
+  if (doc.workName && doc.workName.trim()) {
+    return doc.workName.trim();
+  }
+  return `Документ ${doc.number}`;
 }
 
 export function computeSignedCount(doc: ConstructionDocument): number {

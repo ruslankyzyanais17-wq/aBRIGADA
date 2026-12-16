@@ -8,6 +8,16 @@ export type ParticipantRole =
   | "techSupervision"
   | "authorSupervision";
 
+export interface Folder {
+  id: string;
+  name: string;
+  /** null for root folders; parent folder id for subfolders */
+  parentId: string | null;
+  /** Optional binding to a Kazakhstan construction document template */
+  defaultTemplateType?: DocumentTemplateId | null;
+  createdAt: string;
+}
+
 export interface Participant {
   role: ParticipantRole;
   roleLabel: string;
@@ -24,6 +34,10 @@ export interface Participant {
 
 export interface ConstructionDocument {
   id: string;
+  /** Parent folder id in the file manager */
+  folderId: string | null;
+  /** Optional custom display name when renamed in the file manager */
+  fileName?: string;
   number: string;
   templateId: DocumentTemplateId;
   objectName: string;
