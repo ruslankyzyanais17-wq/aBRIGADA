@@ -1,11 +1,19 @@
 import { NextRequest, NextResponse } from "next/server";
-import { DOCUMENT_TEMPLATES } from "@/data/templates";
 import { generateMockDocumentContent } from "@/data/mockAiResponses";
+import { generateLocalizedMockDocumentContent } from "@/data/localizedMockAi";
+import { getLocalizedTemplate } from "@/lib/i18n/translations";
 import {
+  AppLanguage,
   DocumentTemplateId,
   GenerateDocRequest,
   GenerateDocResponse,
 } from "@/types/document";
+
+const LANGUAGE_DIRECTIVES: Record<AppLanguage, string> = {
+  ru: "Отвечай строго на русском языке, используя официальную строительную терминологию РК (СН РК, СП РК, СТ РК, ПУЭ РК, ГОСТ).",
+  kz: "Жауапты тек ресми әдеби қазақ тілінде, Қазақстан Республикасының құрылыс саласындағы дәл техникалық терминологиясын (ҚР ҚН, ҚР ЕЖ, ҚР СТ, ҚР ЭОҚ, МЕМСТ) қолданып жаз. Барлық JSON мәндері қазақ тілінде болуы міндетті.",
+  en: "Write strictly in formal engineering English using Republic of Kazakhstan construction code citations (SN RK, SP RK, ST RK, PUE RK, GOST). Every JSON value must be in clear, professional English.",
+};
 
 const SYSTEM_PROMPT_KZ_PTO = `Ты — опытный ведущий инженер ПТО (производственно-технического отдела) в строительной компании Республики Казахстан с 15-летним стажем.
 Твоя задача — заполнить содержательную часть исполнительного строительного документа строго по законодательству и нормативной базе Республики Казахстан.
@@ -13,15 +21,15 @@ const SYSTEM_PROMPT_KZ_PTO = `Ты — опытный ведущий инжен�
 Строгие правила:
 1. Пиши сухим, официальным, строгим техническим языком, принятым в исполнительной документации РК — без воды, вступлений и разговорных выражений.
 2. Ссылайся ИСКЛЮЧИТЕЛЬНО на актуальные строительные нормативы, действующие в Республике Казахстан: СН РК, СП РК, СТ РК, ПУЭ РК, ГОСТ (межгосударственные стандарты, действующие в РК), Закон РК «Об архитектурной, градостроительной и строительной деятельности». Не используй устаревшие СНиП РФ или российские СП РФ (например, СП 70.13330).
-3. Указывай реалистичные марки материалов, классы бетона/арматуры, ссылки на сертификаты соответствия СТ РК / паспорта качества, а также обязательные расчетные контролируемые параметры и нормативные допуски по СН РК / СП РК для конкретной конструкции (колонны, пилоны, стены, фундамент, сваи, перекрытия, кладка, металлоконструкции, сети и т.д.: допуски вертикальности, защитный слой бетона, прочность при распалубке, Kупл, давление опрессовки и др.).
+3. Указывай реалистичные марки материалов, классы бетона/арматуры, ссылки на сертификаты соответствия СТ РК / паспорта качества, а также обязательные расчетные контролируемые параметры и нормативные допуски по СН РК / СП РК для конкретной конструкции.
 4. Верни ответ строго в формате JSON без markdown-обертки со следующими полями:
 {
-  "workDescription": "Подробное техническое описание предъявленных к освидетельствованию работ",
-  "materials": "Перечень примененных материалов, конструкций и изделий с указанием марок, ГОСТ/СТ РК и документов о качестве",
-  "normativeCompliance": "Соответствие проектной документации и перечень актуальных СН РК, СП РК, СТ РК, ГОСТ",
-  "nextWorkPermission": "Формулировка разрешения на производство последующих строительно-монтажных работ",
-  "suggestedAttachments": "Список рекомендуемых приложений (исполнительные схемы, протоколы испытаний, сертификаты)",
-  "normativeCodes": ["СН РК ...", "СП РК ...", "ГОСТ ..."]
+  "workDescription": "...",
+  "materials": "...",
+  "normativeCompliance": "...",
+  "nextWorkPermission": "...",
+  "suggestedAttachments": "...",
+  "normativeCodes": ["..."]
 }`;
 
 const DOC_TYPE_INSTRUCTIONS: Record<DocumentTemplateId, string> = {
@@ -42,30 +50,57 @@ function isValidTemplateId(value: unknown): value is DocumentTemplateId {
   );
 }
 
+function isValidLanguage(value: unknown): value is AppLanguage {
+  return value === "ru" || value === "kz" || value === "en";
+}
+
+function getMockByLanguage(
+  docType: DocumentTemplateId,
+  workName: string,
+  language: AppLanguage,
+  objectName?: string
+): GenerateDocResponse {
+  if (language === "ru") {
+    return generateMockDocumentContent(docType, workName, objectName);
+  }
+  return generateLocalizedMockDocumentContent(
+    docType,
+    workName,
+    language,
+    objectName
+  );
+}
+
 export async function POST(request: NextRequest) {
   try {
     const body = (await request.json()) as Partial<GenerateDocRequest>;
     const docType: DocumentTemplateId = isValidTemplateId(body.docType)
       ? body.docType
       : "aosr";
+    const language: AppLanguage = isValidLanguage(body.language)
+      ? body.language
+      : "ru";
     const workName = (body.workName ?? "").trim();
     const objectName = (body.objectName ?? "").trim();
 
     if (!workName) {
-      return NextResponse.json(
-        { error: "Укажите «Наименование выполненных работ» для AI-генерации." },
-        { status: 400 }
-      );
+      const errMsg =
+        language === "kz"
+          ? "AI-генерация үшін «Орындалған жұмыстардың атауын» көрсетіңіз."
+          : language === "en"
+          ? 'Please specify "Title of Completed Works" for AI generation.'
+          : "Укажите «Наименование выполненных работ» для AI-генерации.";
+      return NextResponse.json({ error: errMsg }, { status: 400 });
     }
 
     const apiKey = process.env.OPENAI_API_KEY?.trim();
 
-    // If no LLM API key is configured in .env, serve realistic Kazakhstan Mock mode
     if (!apiKey) {
-      await new Promise((resolve) => setTimeout(resolve, 750));
-      const mockResult = generateMockDocumentContent(
+      await new Promise((resolve) => setTimeout(resolve, 650));
+      const mockResult = getMockByLanguage(
         docType,
         workName,
+        language,
         objectName
       );
       return NextResponse.json(mockResult, { status: 200 });
@@ -75,14 +110,15 @@ export async function POST(request: NextRequest) {
       process.env.OPENAI_BASE_URL?.trim() || "https://api.openai.com/v1"
     ).replace(/\/$/, "");
     const model = process.env.OPENAI_MODEL?.trim() || "gpt-4o-mini";
-    const templateMeta = DOCUMENT_TEMPLATES[docType];
+    const templateMeta = getLocalizedTemplate(docType, language);
 
     const userPrompt = [
+      `Язык ответа: ${LANGUAGE_DIRECTIVES[language]}`,
       `Тип документа: ${templateMeta.title} (${templateMeta.standardRef})`,
       `Специфика данного вида акта: ${DOC_TYPE_INSTRUCTIONS[docType]}`,
       objectName ? `Объект строительства: ${objectName}` : null,
       `Наименование выполненных работ: ${workName}`,
-      `Сформируй содержательную часть документа строго под указанный тип акта и наименование работ в формате JSON.`,
+      `Сформируй содержательную часть документа строго под указанный тип акта, наименование работ и язык ответа в формате JSON.`,
     ]
       .filter(Boolean)
       .join("\n");
@@ -98,7 +134,10 @@ export async function POST(request: NextRequest) {
         temperature: 0.25,
         response_format: { type: "json_object" },
         messages: [
-          { role: "system", content: SYSTEM_PROMPT_KZ_PTO },
+          {
+            role: "system",
+            content: `${SYSTEM_PROMPT_KZ_PTO}\n\n${LANGUAGE_DIRECTIVES[language]}`,
+          },
           { role: "user", content: userPrompt },
         ],
       }),
@@ -107,11 +146,16 @@ export async function POST(request: NextRequest) {
     if (!llmResponse.ok) {
       const errorText = await llmResponse.text();
       console.error("LLM API error, falling back to KZ mock:", errorText);
-      const fallback = generateMockDocumentContent(docType, workName, objectName);
+      const fallback = getMockByLanguage(
+        docType,
+        workName,
+        language,
+        objectName
+      );
       return NextResponse.json(
         {
           ...fallback,
-          model: `Mock-режим РК (fallback после ошибки LLM ${llmResponse.status})`,
+          model: `${fallback.model} (fallback ${llmResponse.status})`,
         },
         { status: 200 }
       );
@@ -123,7 +167,12 @@ export async function POST(request: NextRequest) {
     const rawContent = completion.choices?.[0]?.message?.content;
 
     if (!rawContent) {
-      const fallback = generateMockDocumentContent(docType, workName, objectName);
+      const fallback = getMockByLanguage(
+        docType,
+        workName,
+        language,
+        objectName
+      );
       return NextResponse.json(fallback, { status: 200 });
     }
 
@@ -146,7 +195,7 @@ export async function POST(request: NextRequest) {
   } catch (error) {
     console.error("Error in /api/generate-doc:", error);
     return NextResponse.json(
-      { error: "Внутренняя ошибка при генерации документа." },
+      { error: "Internal error while generating document." },
       { status: 500 }
     );
   }

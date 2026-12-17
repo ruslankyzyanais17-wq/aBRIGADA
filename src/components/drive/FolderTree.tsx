@@ -15,6 +15,8 @@ import {
 } from "lucide-react";
 import { ConstructionDocument, Folder } from "@/types/document";
 import { getDescendantFolderIds } from "@/data/defaultFolders";
+import { useLanguage } from "@/lib/i18n/LanguageContext";
+import { getLocalizedFolderName } from "@/lib/i18n/translations";
 import { ContextMenu } from "./ContextMenu";
 
 interface FolderTreeProps {
@@ -70,6 +72,8 @@ function FolderTreeNode({
   onDragLeaveFolder,
   onDropDocsToFolder,
 }: FolderTreeNodeProps) {
+  const { language, t } = useLanguage();
+  const displayName = getLocalizedFolderName(folder, language);
   const children = allFolders.filter((f) => f.parentId === folder.id);
   const hasChildren = children.length > 0;
   const isExpanded = expandedIds.has(folder.id);
@@ -87,7 +91,15 @@ function FolderTreeNode({
   return (
     <div>
       <div
+        role="button"
+        tabIndex={0}
         onClick={() => onSelectFolder(folder.id)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            onSelectFolder(folder.id);
+          }
+        }}
         onDragOver={(e) => {
           e.preventDefault();
           e.dataTransfer.dropEffect = "move";
@@ -96,7 +108,7 @@ function FolderTreeNode({
         onDragLeave={() => onDragLeaveFolder(folder.id)}
         onDrop={(e) => onDropDocsToFolder(folder.id, e)}
         style={{ paddingLeft: `${8 + depth * 14}px` }}
-        className={`group flex items-center justify-between gap-1 pr-1.5 py-1.5 rounded-lg cursor-pointer transition-all ${
+        className={`group flex items-center justify-between gap-1 pr-1.5 py-2 rounded-lg cursor-pointer transition-all ${
           isDragTarget
             ? "bg-sky-100 text-navy-950 ring-2 ring-navy-700 shadow-sm"
             : isSelected
@@ -111,7 +123,11 @@ function FolderTreeNode({
               e.stopPropagation();
               if (hasChildren) onToggleExpand(folder.id);
             }}
-            aria-label={isExpanded ? "Свернуть папку" : "Развернуть папку"}
+            aria-label={
+              isExpanded
+                ? t.fileManager.collapseFolder
+                : t.fileManager.expandFolder
+            }
             className={`w-4 h-4 flex items-center justify-center rounded shrink-0 ${
               hasChildren
                 ? isSelected && !isDragTarget
@@ -141,15 +157,15 @@ function FolderTreeNode({
             <FolderIcon className="w-4 h-4 shrink-0 text-navy-700" />
           )}
 
-          <span className="text-xs font-medium truncate" title={folder.name}>
-            {folder.name}
+          <span className="text-xs font-medium truncate" title={displayName}>
+            {displayName}
           </span>
         </div>
 
         <div className="flex items-center gap-0.5 shrink-0">
           {isDragTarget ? (
             <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-navy-900 text-white">
-              Сюда
+              {t.fileManager.dropHere}
             </span>
           ) : (
             <span
@@ -164,7 +180,7 @@ function FolderTreeNode({
           )}
 
           <ContextMenu
-            ariaLabel={`Действия для папки ${folder.name}`}
+            ariaLabel={`${t.fileManager.folderActionsAria} ${displayName}`}
             buttonClassName={
               isSelected && !isDragTarget
                 ? "text-navy-200 hover:text-white hover:bg-white/15 p-1"
@@ -172,17 +188,17 @@ function FolderTreeNode({
             }
             items={[
               {
-                label: "Создать подпапку внутри",
+                label: t.fileManager.menuCreateSubfolder,
                 icon: FolderPlus,
                 onClick: () => onCreateSubfolder(folder),
               },
               {
-                label: "Переименовать",
+                label: t.fileManager.menuRename,
                 icon: Pencil,
                 onClick: () => onRenameFolder(folder),
               },
               {
-                label: "Удалить папку",
+                label: t.fileManager.menuDeleteFolder,
                 icon: Trash2,
                 danger: true,
                 dividerBefore: true,
@@ -238,25 +254,26 @@ export function FolderTree({
   onDragLeaveFolder,
   onDropDocsToFolder,
 }: FolderTreeProps) {
+  const { t } = useLanguage();
   const rootFolders = folders.filter((f) => f.parentId === null);
 
   return (
     <aside className="bg-white rounded-xl border border-graphite-200 shadow-sm flex flex-col">
       {/* Sidebar Tree Header */}
       <div className="p-3.5 border-b border-graphite-200 flex items-center justify-between gap-2 bg-graphite-50/70 rounded-t-xl">
-        <div className="flex items-center gap-2">
-          <HardDrive className="w-4 h-4 text-navy-800" />
-          <span className="text-xs font-bold uppercase tracking-wider text-navy-950">
-            Хранилище ПТО
+        <div className="flex items-center gap-2 min-w-0">
+          <HardDrive className="w-4 h-4 text-navy-800 shrink-0" />
+          <span className="text-xs font-bold uppercase tracking-wider text-navy-950 truncate">
+            {t.fileManager.storageTitle}
           </span>
         </div>
         <button
           type="button"
           onClick={onCreateRootFolder}
-          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-navy-900 text-white text-[11px] font-semibold hover:bg-navy-800 transition-colors shadow-sm"
+          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-navy-900 text-white text-[11px] font-semibold hover:bg-navy-800 transition-colors shadow-sm shrink-0"
         >
           <Plus className="w-3.5 h-3.5" />
-          <span>Новая папка</span>
+          <span>{t.fileManager.newFolder}</span>
         </button>
       </div>
 
@@ -264,12 +281,12 @@ export function FolderTree({
       {isDraggingFiles && (
         <div className="mx-2.5 mt-2.5 px-2.5 py-2 rounded-lg bg-sky-50 border border-sky-200 text-[11px] font-semibold text-navy-900 flex items-center gap-1.5">
           <MoveRight className="w-3.5 h-3.5 text-navy-700 shrink-0" />
-          <span>Отпустите файл на нужной папке</span>
+          <span>{t.fileManager.dragHintActive}</span>
         </div>
       )}
 
       {/* Tree Navigation */}
-      <div className="p-2.5 pb-28 space-y-1 max-h-[calc(100vh-270px)] overflow-y-auto">
+      <div className="p-2.5 pb-4 space-y-1 md:max-h-[calc(100vh-260px)] overflow-y-auto">
         {/* All Documents Root Item */}
         <button
           type="button"
@@ -287,7 +304,7 @@ export function FolderTree({
               }`}
             />
             <span className="text-xs font-semibold truncate">
-              Все документы
+              {t.fileManager.allDocuments}
             </span>
           </div>
           <span
@@ -302,7 +319,7 @@ export function FolderTree({
         </button>
 
         <div className="pt-2 pb-1 px-2 text-[10px] font-semibold uppercase tracking-wider text-graphite-400">
-          Папки и разделы (Drag & Drop)
+          {t.fileManager.foldersAndSections}
         </div>
 
         {/* Recursive Folder Tree */}
@@ -332,7 +349,7 @@ export function FolderTree({
 
       {/* Subtle Drag Hint Footer */}
       <div className="px-3 py-2 border-t border-graphite-100 bg-graphite-50/60 rounded-b-xl text-[10.5px] text-graphite-500">
-        Перетаскивайте файлы на папки слева или меняйте папку прямо в таблице
+        {t.fileManager.dragHintFooter}
       </div>
     </aside>
   );

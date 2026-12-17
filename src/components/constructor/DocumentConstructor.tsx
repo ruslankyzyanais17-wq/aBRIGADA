@@ -6,7 +6,9 @@ import { useRouter } from "next/navigation";
 import {
   AlertCircle,
   ArrowLeft,
+  Award,
   Building2,
+  Database,
   Download,
   FileText,
   Folder as FolderIcon,
@@ -19,19 +21,16 @@ import {
 } from "lucide-react";
 import {
   ConstructionDocument,
+  ConstructionProjectRecord,
   DocumentStatus,
   DocumentTemplateId,
   Folder,
   GenerateDocResponse,
+  MaterialCertificateRecord,
   Participant,
   ParticipantRole,
+  SignatoryRecord,
 } from "@/types/document";
-import {
-  DOCUMENT_TEMPLATES,
-  KZ_CONSTRUCTION_OBJECTS,
-  QUICK_WORK_PRESETS,
-  TEMPLATE_LIST,
-} from "@/data/templates";
 import {
   findDefaultFolderIdForTemplate,
   getFolderBreadcrumbs,
@@ -39,6 +38,17 @@ import {
 import { getDocumentById, getFolders, saveDocument } from "@/lib/storage";
 import { createEmptyDocument, STATUS_META } from "@/lib/utils";
 import { exportA4ElementToPdf } from "@/lib/pdfExport";
+import { useAuth } from "@/lib/auth/AuthContext";
+import { useLanguage } from "@/lib/i18n/LanguageContext";
+import {
+  getLocalizedFolderName,
+  getLocalizedObjects,
+  getLocalizedPresets,
+  getLocalizedTemplate,
+  getLocalizedTemplates,
+} from "@/lib/i18n/translations";
+import { PROFILE_TRANSLATIONS } from "@/lib/i18n/profileTranslations";
+import { getLocalizedDocDisplay } from "@/lib/i18n/demoLocalization";
 import { ParticipantCard } from "./ParticipantCard";
 import { A4DocumentPreview } from "./A4DocumentPreview";
 
@@ -55,18 +65,64 @@ const PARTICIPANT_ROLES: ParticipantRole[] = [
   "authorSupervision",
 ];
 
+function applyDefaultSignatories(
+  baseDoc: ConstructionDocument,
+  signatories: SignatoryRecord[]
+): ConstructionDocument {
+  if (signatories.length === 0) return baseDoc;
+  const nextParticipants = { ...baseDoc.participants };
+
+  const pickForRole = (role: ParticipantRole): SignatoryRecord | undefined => {
+    if (role === "authorSupervision") {
+      return (
+        signatories.find((s) => s.role === "authorSupervision" && s.isDefault) ||
+        signatories.find((s) => s.role === "gip" && s.isDefault) ||
+        signatories.find((s) => s.role === "authorSupervision") ||
+        signatories.find((s) => s.role === "gip")
+      );
+    }
+    return (
+      signatories.find((s) => s.role === role && s.isDefault) ||
+      signatories.find((s) => s.role === role)
+    );
+  };
+
+  for (const role of PARTICIPANT_ROLES) {
+    const found = pickForRole(role);
+    if (found) {
+      const pos = found.attestationNumber
+        ? `${found.position} (${found.attestationNumber})`
+        : found.position;
+      nextParticipants[role] = {
+        ...nextParticipants[role],
+        fullName: found.fullName,
+        position: pos || nextParticipants[role].position,
+        organization: found.organization || nextParticipants[role].organization,
+      };
+    }
+  }
+
+  return { ...baseDoc, participants: nextParticipants };
+}
+
 export function DocumentConstructor({
   documentId,
   initialTemplateId = "aosr",
   initialFolderId = null,
 }: DocumentConstructorProps) {
   const router = useRouter();
+  const { user, loading: authLoading } = useAuth();
+  const { language, t } = useLanguage();
+  const cdb = PROFILE_TRANSLATIONS[language].constructorDb;
   const previewRef = useRef<HTMLDivElement>(null);
 
   const [doc, setDoc] = useState<ConstructionDocument>(() =>
     createEmptyDocument(initialTemplateId, initialFolderId)
   );
   const [folders, setFolders] = useState<Folder[]>([]);
+  const [signatories, setSignatories] = useState<SignatoryRecord[]>([]);
+  const [dbProjects, setDbProjects] = useState<ConstructionProjectRecord[]>([]);
+  const [dbCerts, setDbCerts] = useState<MaterialCertificateRecord[]>([]);
   const [initialized, setInitialized] = useState(false);
 
   // AI Generation State
@@ -83,35 +139,128 @@ export function DocumentConstructor({
 
   // Export & Zoom State
   const [exportingPdf, setExportingPdf] = useState(false);
-  const [previewZoom, setPreviewZoom] = useState<number>(0.78);
+  const [savingDoc, setSavingDoc] = useState(false);
+  const [previewZoom, setPreviewZoom] = useState<number>(0.68);
 
   useEffect(() => {
-    const loadedFolders = getFolders();
-    setFolders(loadedFolders);
+    if (authLoading) return;
 
-    if (documentId) {
-      const existing = getDocumentById(documentId);
-      if (existing) {
-        setDoc(existing);
+    let cancelled = false;
+
+    const load = async () => {
+      if (user) {
+        try {
+          const [foldersRes, sigsRes, projsRes, certsRes, docRes] =
+            await Promise.all([
+              fetch("/api/folders", { cache: "no-store" }),
+              fetch("/api/signatories", { cache: "no-store" }),
+              fetch("/api/projects", { cache: "no-store" }),
+              fetch("/api/certificates", { cache: "no-store" }),
+              documentId
+                ? fetch(`/api/documents/${encodeURIComponent(documentId)}`, {
+                    cache: "no-store",
+                  })
+                : Promise.resolve(null),
+            ]);
+
+          if (cancelled) return;
+
+          const loadedFolders = foldersRes.ok
+            ? ((await foldersRes.json()) as { folders: Folder[] }).folders ?? []
+            : [];
+          const loadedSigs = sigsRes.ok
+            ? ((await sigsRes.json()) as { signatories: SignatoryRecord[] })
+                .signatories ?? []
+            : [];
+          const loadedProjs = projsRes.ok
+            ? ((await projsRes.json()) as {
+                projects: ConstructionProjectRecord[];
+              }).projects ?? []
+            : [];
+          const loadedCerts = certsRes.ok
+            ? ((await certsRes.json()) as {
+                certificates: MaterialCertificateRecord[];
+              }).certificates ?? []
+            : [];
+
+          setFolders(loadedFolders);
+          setSignatories(loadedSigs);
+          setDbProjects(loadedProjs);
+          setDbCerts(loadedCerts);
+
+          if (documentId && docRes && docRes.ok) {
+            const payload = (await docRes.json()) as {
+              document: ConstructionDocument;
+            };
+            if (payload.document) {
+              setDoc(payload.document);
+              setInitialized(true);
+              return;
+            }
+          }
+
+          let empty = createEmptyDocument(initialTemplateId, initialFolderId);
+          empty = applyDefaultSignatories(empty, loadedSigs);
+          if (loadedProjs.length > 0) {
+            const activeProj =
+              loadedProjs.find((p) => p.status === "active") ?? loadedProjs[0];
+            empty = {
+              ...empty,
+              projectId: activeProj.id,
+              objectName: activeProj.name,
+              objectAddress: activeProj.address,
+              city: activeProj.city,
+            };
+          }
+          setDoc(empty);
+          setInitialized(true);
+          return;
+        } catch {
+          // Fall through to local fallback
+        }
+      }
+
+      if (cancelled) return;
+      const loadedFolders = getFolders();
+      setFolders(loadedFolders);
+      setSignatories([]);
+      setDbProjects([]);
+      setDbCerts([]);
+
+      if (documentId) {
+        const existing = getDocumentById(documentId);
+        if (existing) {
+          setDoc(existing);
+        } else {
+          setDoc(createEmptyDocument(initialTemplateId, initialFolderId));
+        }
       } else {
         setDoc(createEmptyDocument(initialTemplateId, initialFolderId));
       }
-    } else {
-      setDoc(createEmptyDocument(initialTemplateId, initialFolderId));
-    }
-    setInitialized(true);
-  }, [documentId, initialTemplateId, initialFolderId]);
+      setInitialized(true);
+    };
 
-  const template = DOCUMENT_TEMPLATES[doc.templateId];
+    void load();
+    return () => {
+      cancelled = true;
+    };
+  }, [authLoading, user, documentId, initialTemplateId, initialFolderId]);
 
-  // Resolve target folder path for display and return navigation
+  const localizedDoc = getLocalizedDocDisplay(doc, language);
+  const template = getLocalizedTemplate(doc.templateId, language);
+  const templates = getLocalizedTemplates(language);
+  const constructionObjects = getLocalizedObjects(language);
+  const quickPresets = getLocalizedPresets(language);
+
   const resolvedFolderId =
     doc.folderId ?? findDefaultFolderIdForTemplate(doc.templateId, folders);
   const folderBreadcrumbs = getFolderBreadcrumbs(resolvedFolderId, folders);
   const folderPathLabel =
     folderBreadcrumbs.length > 0
-      ? folderBreadcrumbs.map((f) => f.name).join(" / ")
-      : "Все документы";
+      ? folderBreadcrumbs
+          .map((f) => getLocalizedFolderName(f, language))
+          .join(" / ")
+      : t.fileManager.allDocuments;
   const backHref = doc.folderId
     ? `/?folder=${encodeURIComponent(doc.folderId)}`
     : "/";
@@ -155,18 +304,50 @@ export function DocumentConstructor({
     }));
   };
 
-  const handleSelectPresetObject = (objectName: string) => {
-    const found = KZ_CONSTRUCTION_OBJECTS.find((o) => o.name === objectName);
+  const handleSelectProjectOrPreset = (value: string) => {
+    if (value.startsWith("db:")) {
+      const id = value.slice(3);
+      const found = dbProjects.find((p) => p.id === id);
+      if (found) {
+        setDoc((prev) => ({
+          ...prev,
+          projectId: found.id,
+          objectName: found.name,
+          objectAddress: found.address,
+          city: found.city,
+        }));
+      }
+      return;
+    }
+
+    const found = constructionObjects.find((o) => o.name === value);
     if (found) {
       setDoc((prev) => ({
         ...prev,
+        projectId: null,
         objectName: found.name,
         objectAddress: found.address,
         city: found.city,
       }));
-    } else {
-      updateField("objectName", objectName);
     }
+  };
+
+  const handleInsertCertificate = (cert: MaterialCertificateRecord) => {
+    const line = [
+      cert.materialName,
+      cert.standardCode ? `(${cert.standardCode})` : "",
+      cert.certificateNumber ? `— ${cert.certificateNumber}` : "",
+      cert.supplier ? `[${cert.supplier}]` : "",
+    ]
+      .filter(Boolean)
+      .join(" ");
+
+    setDoc((prev) => ({
+      ...prev,
+      materials: prev.materials.trim()
+        ? `${prev.materials.trim()}\n• ${line}`
+        : `• ${line}`,
+    }));
   };
 
   const handleParticipantChange = (
@@ -201,11 +382,48 @@ export function DocumentConstructor({
     });
   };
 
+  const handleQuickSaveSignatory = async (participant: Participant) => {
+    if (!user) return;
+    const res = await fetch("/api/signatories", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        role: participant.role,
+        fullName: participant.fullName,
+        position: participant.position,
+        organization: participant.organization,
+      }),
+    });
+    if (res.ok) {
+      const data = (await res.json()) as { signatories: SignatoryRecord[] };
+      setSignatories(data.signatories ?? []);
+    }
+  };
+
+  const persistCurrentDocument = async (): Promise<ConstructionDocument> => {
+    if (user) {
+      const res = await fetch("/api/documents", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(doc),
+      });
+      if (res.ok) {
+        const data = (await res.json()) as { document: ConstructionDocument };
+        if (data.document) {
+          setDoc(data.document);
+          return data.document;
+        }
+      }
+    }
+    const { savedDoc } = saveDocument(doc);
+    setDoc(savedDoc);
+    return savedDoc;
+  };
+
   const handleGenerateAi = async () => {
-    if (!doc.workName.trim()) {
-      setAiError(
-        "Введите «Наименование выполненных работ» (или выберите быстрый пример ниже), чтобы AI заполнил документ."
-      );
+    const effectiveWorkName = localizedDoc.workName.trim();
+    if (!effectiveWorkName) {
+      setAiError(t.constructor.aiErrorMissingWork);
       return;
     }
 
@@ -218,8 +436,9 @@ export function DocumentConstructor({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           docType: doc.templateId,
-          workName: doc.workName,
-          objectName: doc.objectName,
+          workName: effectiveWorkName,
+          objectName: localizedDoc.objectName,
+          language,
         }),
       });
 
@@ -228,11 +447,15 @@ export function DocumentConstructor({
       };
 
       if (!response.ok) {
-        throw new Error(data.error || "Ошибка генерации AI");
+        throw new Error(data.error || t.constructor.aiErrorGeneric);
       }
 
       setDoc((prev) => ({
         ...prev,
+        workName: effectiveWorkName,
+        objectName: localizedDoc.objectName,
+        objectAddress: localizedDoc.objectAddress,
+        city: localizedDoc.city,
         workDescription: data.workDescription ?? "",
         materials: data.materials ?? "",
         normativeCompliance: data.normativeCompliance ?? "",
@@ -250,30 +473,30 @@ export function DocumentConstructor({
       setTemplateChangedNotice(false);
     } catch (err) {
       setAiError(
-        err instanceof Error
-          ? err.message
-          : "Не удалось выполнить AI-генерацию. Попробуйте еще раз."
+        err instanceof Error ? err.message : t.constructor.aiErrorFallback
       );
     } finally {
       setAiLoading(false);
     }
   };
 
-  const handleSave = () => {
-    const { savedDoc } = saveDocument(doc);
-    setDoc(savedDoc);
-
-    if (savedDoc.folderId) {
-      router.push(`/?folder=${encodeURIComponent(savedDoc.folderId)}`);
-    } else {
-      router.push("/");
+  const handleSave = async () => {
+    setSavingDoc(true);
+    try {
+      const savedDoc = await persistCurrentDocument();
+      if (savedDoc.folderId) {
+        router.push(`/?folder=${encodeURIComponent(savedDoc.folderId)}`);
+      } else {
+        router.push("/");
+      }
+    } finally {
+      setSavingDoc(false);
     }
   };
 
   const handleExportPdf = async () => {
     setExportingPdf(true);
-    const { savedDoc } = saveDocument(doc);
-    setDoc(savedDoc);
+    const savedDoc = await persistCurrentDocument();
     await exportA4ElementToPdf(
       previewRef.current,
       `${savedDoc.number || template.shortTitle}_${savedDoc.date || "document"}.pdf`
@@ -281,16 +504,15 @@ export function DocumentConstructor({
     setExportingPdf(false);
   };
 
-  const handlePrint = () => {
-    const { savedDoc } = saveDocument(doc);
-    setDoc(savedDoc);
+  const handlePrint = async () => {
+    await persistCurrentDocument();
     window.print();
   };
 
   if (!initialized) {
     return (
       <div className="py-16 text-center text-sm text-graphite-500">
-        Инициализация конструктора документа...
+        {t.constructor.initializing}
       </div>
     );
   }
@@ -303,10 +525,10 @@ export function DocumentConstructor({
           <Link
             href={backHref}
             className="inline-flex items-center gap-1.5 px-2.5 py-2 rounded-lg border border-graphite-200 text-xs font-semibold text-graphite-700 hover:bg-graphite-100 hover:text-navy-900 transition-colors shrink-0"
-            title="Вернуться в папку"
+            title={t.constructor.backToFolderTitle}
           >
             <ArrowLeft className="w-4 h-4" />
-            <span className="hidden sm:inline">Назад</span>
+            <span className="hidden sm:inline">{t.constructor.backBtn}</span>
           </Link>
           <div>
             <div className="flex flex-wrap items-center gap-2">
@@ -319,14 +541,22 @@ export function DocumentConstructor({
                 <span
                   className={`w-1.5 h-1.5 rounded-full ${STATUS_META[doc.status].dotClass}`}
                 />
-                {STATUS_META[doc.status].label}
+                {t.status[doc.status]}
               </span>
+              {user && (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                  <Database className="w-3 h-3" />
+                  SQLite DB
+                </span>
+              )}
             </div>
             <div className="flex flex-wrap items-center gap-2 text-xs text-graphite-500 mt-1">
               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-navy-50 text-navy-900 border border-navy-200/70 font-medium">
                 <FolderIcon className="w-3 h-3 text-navy-700" />
                 <span>
-                  {doc.folderId ? "Папка: " : "Автосохранение → "}
+                  {doc.folderId
+                    ? t.constructor.folderPrefix
+                    : t.constructor.autoSavePrefix}
                   {folderPathLabel}
                 </span>
               </span>
@@ -342,31 +572,45 @@ export function DocumentConstructor({
             onChange={(e) =>
               updateField("status", e.target.value as DocumentStatus)
             }
-            aria-label="Статус документа"
+            aria-label={t.constructor.statusAria}
             className="px-3 py-2 text-xs font-semibold rounded-lg border border-graphite-300 bg-white text-graphite-800 focus:outline-none focus:ring-2 focus:ring-navy-800/20"
           >
-            <option value="draft">Статус: Черновик</option>
-            <option value="review">Статус: На согласовании</option>
-            <option value="signed">Статус: Подписан</option>
+            <option value="draft">
+              {t.constructor.statusPrefix}
+              {t.status.draft}
+            </option>
+            <option value="review">
+              {t.constructor.statusPrefix}
+              {t.status.review}
+            </option>
+            <option value="signed">
+              {t.constructor.statusPrefix}
+              {t.status.signed}
+            </option>
           </select>
 
           <button
             type="button"
             onClick={handleSave}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-navy-800/30 bg-navy-50 text-xs font-semibold text-navy-900 hover:bg-navy-100 transition-colors"
+            disabled={savingDoc}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-navy-800/30 bg-navy-50 text-xs font-semibold text-navy-900 hover:bg-navy-100 transition-colors disabled:opacity-60"
           >
-            <Save className="w-4 h-4 text-navy-800" />
-            <span>Сохранить</span>
+            {savingDoc ? (
+              <Loader2 className="w-4 h-4 animate-spin text-navy-800" />
+            ) : (
+              <Save className="w-4 h-4 text-navy-800" />
+            )}
+            <span>{t.constructor.saveBtn}</span>
           </button>
 
           <button
             type="button"
             onClick={handlePrint}
             className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-graphite-300 bg-white text-xs font-semibold text-graphite-700 hover:bg-graphite-50 transition-colors"
-            title="Открыть печать A4"
+            title={t.constructor.printTitle}
           >
             <Printer className="w-4 h-4" />
-            <span className="hidden sm:inline">Печать</span>
+            <span className="hidden sm:inline">{t.constructor.printBtn}</span>
           </button>
 
           <button
@@ -378,12 +622,12 @@ export function DocumentConstructor({
             {exportingPdf ? (
               <>
                 <Loader2 className="w-4 h-4 animate-spin" />
-                <span>Генерация PDF...</span>
+                <span>{t.constructor.generatingPdf}</span>
               </>
             ) : (
               <>
                 <Download className="w-4 h-4" />
-                <span>Скачать PDF</span>
+                <span>{t.constructor.downloadPdfBtn}</span>
               </>
             )}
           </button>
@@ -392,21 +636,21 @@ export function DocumentConstructor({
 
       {/* Split-Screen Workspace */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
-        {/* LEFT PANEL: Form Input, AI Assistant & Signatures (hidden on print) */}
+        {/* LEFT PANEL */}
         <div className="xl:col-span-6 space-y-5 print:hidden">
           {/* Section 1: Basic Document Metadata */}
           <section className="bg-white rounded-xl border border-graphite-200 p-5 space-y-4 shadow-sm">
             <div className="flex items-center gap-2 pb-2 border-b border-graphite-100">
               <Building2 className="w-4 h-4 text-navy-800" />
               <h2 className="text-sm font-bold text-navy-950">
-                1. Основные реквизиты и объект строительства
+                {t.constructor.section1Title}
               </h2>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
               <div>
                 <label className="block text-xs font-medium text-graphite-700 mb-1">
-                  Шаблон документа (РК)
+                  {t.constructor.templateLabel}
                 </label>
                 <select
                   value={doc.templateId}
@@ -415,7 +659,7 @@ export function DocumentConstructor({
                   }
                   className="w-full px-3 py-2 text-sm rounded-lg border border-graphite-300 bg-white focus:outline-none focus:ring-2 focus:ring-navy-800/20 focus:border-navy-800"
                 >
-                  {TEMPLATE_LIST.map((tpl) => (
+                  {templates.map((tpl) => (
                     <option key={tpl.id} value={tpl.id}>
                       {tpl.shortTitle} — {tpl.title}
                     </option>
@@ -425,7 +669,7 @@ export function DocumentConstructor({
 
               <div>
                 <label className="block text-xs font-medium text-graphite-700 mb-1">
-                  Номер акта
+                  {t.constructor.actNumberLabel}
                 </label>
                 <input
                   type="text"
@@ -438,71 +682,77 @@ export function DocumentConstructor({
 
               <div className="sm:col-span-2">
                 <label className="block text-xs font-medium text-graphite-700 mb-1">
-                  Выбор объекта строительства (типовые объекты РК)
+                  {t.constructor.presetObjectLabel}
                 </label>
                 <select
-                  value={
-                    KZ_CONSTRUCTION_OBJECTS.some(
-                      (o) => o.name === doc.objectName
-                    )
-                      ? doc.objectName
-                      : ""
-                  }
+                  defaultValue=""
                   onChange={(e) => {
                     if (e.target.value) {
-                      handleSelectPresetObject(e.target.value);
+                      handleSelectProjectOrPreset(e.target.value);
+                      e.target.value = "";
                     }
                   }}
                   className="w-full px-3 py-2 text-sm rounded-lg border border-graphite-300 bg-white mb-2 focus:outline-none focus:ring-2 focus:ring-navy-800/20 focus:border-navy-800"
                 >
                   <option value="">
-                    — Выберите объект из справочника или введите вручную ниже —
+                    {t.constructor.presetObjectPlaceholder}
                   </option>
-                  {KZ_CONSTRUCTION_OBJECTS.map((obj) => (
-                    <option key={obj.name} value={obj.name}>
-                      {obj.name}
-                    </option>
-                  ))}
+                  {dbProjects.length > 0 && (
+                    <optgroup label={cdb.myProjectsGroup}>
+                      {dbProjects.map((proj) => (
+                        <option key={proj.id} value={`db:${proj.id}`}>
+                          ★ {proj.name}
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+                  <optgroup label={cdb.presetProjectsGroup}>
+                    {constructionObjects.map((obj) => (
+                      <option key={obj.name} value={obj.name}>
+                        {obj.name}
+                      </option>
+                    ))}
+                  </optgroup>
                 </select>
 
                 <input
                   type="text"
-                  value={doc.objectName}
+                  value={localizedDoc.objectName}
                   onChange={(e) => updateField("objectName", e.target.value)}
-                  placeholder="Наименование объекта строительства"
+                  placeholder={t.constructor.objectNamePlaceholder}
                   className="w-full px-3 py-2 text-sm rounded-lg border border-graphite-300 focus:outline-none focus:ring-2 focus:ring-navy-800/20 focus:border-navy-800"
                 />
               </div>
 
               <div className="sm:col-span-2">
                 <label className="block text-xs font-medium text-graphite-700 mb-1">
-                  Адрес объекта
+                  {t.constructor.objectAddressLabel}
                 </label>
                 <input
                   type="text"
-                  value={doc.objectAddress}
+                  value={localizedDoc.objectAddress}
                   onChange={(e) => updateField("objectAddress", e.target.value)}
-                  placeholder="г. Астана, район Есиль..."
+                  placeholder={t.constructor.objectAddressPlaceholder}
                   className="w-full px-3 py-2 text-sm rounded-lg border border-graphite-300 focus:outline-none focus:ring-2 focus:ring-navy-800/20 focus:border-navy-800"
                 />
               </div>
 
               <div>
                 <label className="block text-xs font-medium text-graphite-700 mb-1">
-                  Город
+                  {t.constructor.cityLabel}
                 </label>
                 <input
                   type="text"
-                  value={doc.city}
+                  value={localizedDoc.city}
                   onChange={(e) => updateField("city", e.target.value)}
-                  placeholder="г. Астана"
+                  placeholder={t.constructor.cityPlaceholder}
                   className="w-full px-3 py-2 text-sm rounded-lg border border-graphite-300 focus:outline-none focus:ring-2 focus:ring-navy-800/20 focus:border-navy-800"
                 />
               </div>
 
               <div>
                 <label className="block text-xs font-medium text-graphite-700 mb-1">
-                  Дата составления акта
+                  {t.constructor.actDateLabel}
                 </label>
                 <input
                   type="date"
@@ -514,7 +764,7 @@ export function DocumentConstructor({
 
               <div>
                 <label className="block text-xs font-medium text-graphite-700 mb-1">
-                  Дата начала работ
+                  {t.constructor.workStartDateLabel}
                 </label>
                 <input
                   type="date"
@@ -526,7 +776,7 @@ export function DocumentConstructor({
 
               <div>
                 <label className="block text-xs font-medium text-graphite-700 mb-1">
-                  Дата окончания работ
+                  {t.constructor.workEndDateLabel}
                 </label>
                 <input
                   type="date"
@@ -544,32 +794,32 @@ export function DocumentConstructor({
               <div className="flex items-center gap-2">
                 <Sparkles className="w-4 h-4 text-navy-800" />
                 <h2 className="text-sm font-bold text-navy-950">
-                  2. Содержательная часть и AI-ассистент ПТО (РК)
+                  {t.constructor.section2Title}
                 </h2>
               </div>
               <span className="text-[11px] font-medium text-graphite-500">
-                СН РК • СП РК • СТ РК • ГОСТ
+                {t.constructor.normsShort}
               </span>
             </div>
 
             <div className="space-y-2.5">
               <label className="block text-xs font-semibold text-graphite-800">
-                Наименование выполненных работ
+                {t.constructor.workNameLabel}
               </label>
               <input
                 type="text"
-                value={doc.workName}
+                value={localizedDoc.workName}
                 onChange={(e) => updateField("workName", e.target.value)}
-                placeholder="Например: Устройство монолитного железобетонного фундамента"
+                placeholder={t.constructor.workNamePlaceholder}
                 className="w-full px-3.5 py-2.5 text-sm rounded-lg border border-graphite-300 focus:outline-none focus:ring-2 focus:ring-navy-800/20 focus:border-navy-800"
               />
 
               {/* Quick test presets */}
               <div className="flex flex-wrap items-center gap-1.5">
                 <span className="text-[11px] text-graphite-500 mr-1">
-                  Примеры для теста:
+                  {t.constructor.presetsLabel}
                 </span>
-                {QUICK_WORK_PRESETS.map((preset) => (
+                {quickPresets.map((preset) => (
                   <button
                     key={preset.label}
                     type="button"
@@ -585,10 +835,9 @@ export function DocumentConstructor({
                 <div className="flex items-start gap-2 rounded-lg bg-amber-50 border border-amber-200 p-3 text-xs text-amber-900">
                   <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600" />
                   <span>
-                    Вид акта изменен на{" "}
-                    <strong>«{template.title}»</strong>. Нажмите кнопку ниже,
-                    чтобы перегенерировать текстовку под новый вид документа и
-                    наименование работ.
+                    {t.constructor.templateChangedPrefix}{" "}
+                    <strong>«{template.title}»</strong>.{" "}
+                    {t.constructor.templateChangedSuffix}
                   </span>
                 </div>
               )}
@@ -604,16 +853,16 @@ export function DocumentConstructor({
                   <>
                     <Loader2 className="w-4 h-4 animate-spin" />
                     <span>
-                      AI формирует «{template.shortTitle}» по нормам РК...
+                      {t.constructor.aiLoadingLabel(template.shortTitle)}
                     </span>
                   </>
                 ) : (
                   <>
                     <Sparkles className="w-4 h-4 text-sky-300" />
                     <span>
-                      {doc.workDescription.trim()
-                        ? `Сгенерировать заново под «${template.shortTitle}» (по нормам РК)`
-                        : `Заполнить «${template.shortTitle}» с помощью AI (по нормам РК)`}
+                      {localizedDoc.workDescription.trim()
+                        ? t.constructor.aiRegenerateLabel(template.shortTitle)
+                        : t.constructor.aiGenerateLabel(template.shortTitle)}
                     </span>
                   </>
                 )}
@@ -630,7 +879,7 @@ export function DocumentConstructor({
                 <div className="rounded-lg bg-navy-50 border border-navy-200/80 p-3 text-xs space-y-1.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="font-semibold text-navy-950">
-                      AI успешно заполнил разделы документа
+                      {t.constructor.aiSuccessTitle}
                     </span>
                     <span className="px-2 py-0.5 rounded bg-white border border-navy-200 text-[11px] font-medium text-navy-800">
                       {aiMeta.model}
@@ -638,7 +887,8 @@ export function DocumentConstructor({
                   </div>
                   {aiMeta.matchedScenario && (
                     <p className="text-graphite-700">
-                      Сценарий: <strong>{aiMeta.matchedScenario}</strong>
+                      {t.constructor.aiScenarioPrefix}{" "}
+                      <strong>{aiMeta.matchedScenario}</strong>
                     </p>
                   )}
                   {aiMeta.normativeCodes.length > 0 && (
@@ -665,11 +915,11 @@ export function DocumentConstructor({
                 </label>
                 <textarea
                   rows={4}
-                  value={doc.workDescription}
+                  value={localizedDoc.workDescription}
                   onChange={(e) =>
                     updateField("workDescription", e.target.value)
                   }
-                  placeholder="Подробный состав, оси, отметки и технология выполненных работ..."
+                  placeholder={t.constructor.workDescPlaceholder}
                   className="w-full px-3 py-2 text-sm rounded-lg border border-graphite-300 focus:outline-none focus:ring-2 focus:ring-navy-800/20 focus:border-navy-800 leading-relaxed"
                 />
               </div>
@@ -678,11 +928,29 @@ export function DocumentConstructor({
                 <label className="block text-xs font-semibold text-graphite-800 mb-1">
                   {template.sectionTitles.materials}
                 </label>
+                {dbCerts.length > 0 && (
+                  <div className="mb-1.5 flex flex-wrap items-center gap-1.5">
+                    <span className="inline-flex items-center gap-1 text-[11px] font-medium text-navy-800">
+                      <Award className="w-3 h-3" />
+                      {cdb.insertCertLabel}
+                    </span>
+                    {dbCerts.map((cert) => (
+                      <button
+                        key={cert.id}
+                        type="button"
+                        onClick={() => handleInsertCertificate(cert)}
+                        className="px-2 py-0.5 rounded-md text-[11px] font-medium bg-navy-50 text-navy-900 border border-navy-200 hover:bg-navy-100 transition-colors"
+                      >
+                        + {cert.materialName.slice(0, 32)}
+                      </button>
+                    ))}
+                  </div>
+                )}
                 <textarea
                   rows={4}
-                  value={doc.materials}
+                  value={localizedDoc.materials}
                   onChange={(e) => updateField("materials", e.target.value)}
-                  placeholder="Марки бетона, арматуры, материалов, номера паспортов качества и сертификатов СТ РК / ГОСТ..."
+                  placeholder={t.constructor.materialsPlaceholder}
                   className="w-full px-3 py-2 text-sm rounded-lg border border-graphite-300 focus:outline-none focus:ring-2 focus:ring-navy-800/20 focus:border-navy-800 leading-relaxed"
                 />
               </div>
@@ -693,11 +961,11 @@ export function DocumentConstructor({
                 </label>
                 <textarea
                   rows={3}
-                  value={doc.normativeCompliance}
+                  value={localizedDoc.normativeCompliance}
                   onChange={(e) =>
                     updateField("normativeCompliance", e.target.value)
                   }
-                  placeholder="Ссылки на рабочие чертежи и актуальные СН РК, СП РК, СТ РК, ГОСТ..."
+                  placeholder={t.constructor.normativePlaceholder}
                   className="w-full px-3 py-2 text-sm rounded-lg border border-graphite-300 focus:outline-none focus:ring-2 focus:ring-navy-800/20 focus:border-navy-800 leading-relaxed"
                 />
               </div>
@@ -708,11 +976,11 @@ export function DocumentConstructor({
                 </label>
                 <textarea
                   rows={3}
-                  value={doc.nextWorkPermission}
+                  value={localizedDoc.nextWorkPermission}
                   onChange={(e) =>
                     updateField("nextWorkPermission", e.target.value)
                   }
-                  placeholder="Формулировка разрешения комиссии на следующий этап СМР..."
+                  placeholder={t.constructor.nextWorkPlaceholder}
                   className="w-full px-3 py-2 text-sm rounded-lg border border-graphite-300 focus:outline-none focus:ring-2 focus:ring-navy-800/20 focus:border-navy-800 leading-relaxed"
                 />
               </div>
@@ -720,19 +988,19 @@ export function DocumentConstructor({
               <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
                 <div className="sm:col-span-3">
                   <label className="block text-xs font-medium text-graphite-700 mb-1">
-                    Приложения (исполнительные схемы, протоколы лаборатории)
+                    {t.constructor.attachmentsLabel}
                   </label>
                   <textarea
                     rows={2}
-                    value={doc.attachments}
+                    value={localizedDoc.attachments}
                     onChange={(e) => updateField("attachments", e.target.value)}
-                    placeholder="1. Исполнительная геодезическая схема..."
+                    placeholder={t.constructor.attachmentsPlaceholder}
                     className="w-full px-3 py-2 text-xs rounded-lg border border-graphite-300 focus:outline-none focus:ring-2 focus:ring-navy-800/20 focus:border-navy-800"
                   />
                 </div>
                 <div>
                   <label className="block text-xs font-medium text-graphite-700 mb-1">
-                    Экземпляров
+                    {t.constructor.copiesLabel}
                   </label>
                   <input
                     type="number"
@@ -755,7 +1023,7 @@ export function DocumentConstructor({
               <div className="flex items-center gap-2">
                 <FileText className="w-4 h-4 text-navy-800" />
                 <h2 className="text-sm font-bold text-navy-950">
-                  3. Участники строительства и подписи (Canvas + ЭЦП NCALayer)
+                  {t.constructor.section3Title}
                 </h2>
               </div>
             </div>
@@ -765,6 +1033,10 @@ export function DocumentConstructor({
                 <ParticipantCard
                   key={role}
                   participant={doc.participants[role]}
+                  signatories={signatories}
+                  onQuickSaveSignatory={
+                    user ? handleQuickSaveSignatory : undefined
+                  }
                   onChange={(updated) => handleParticipantChange(role, updated)}
                 />
               ))}
@@ -778,17 +1050,19 @@ export function DocumentConstructor({
           <div className="flex items-center justify-between bg-navy-950 text-white px-4 py-2.5 rounded-t-xl print:hidden">
             <div className="flex items-center gap-2 text-xs font-medium">
               <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-              <span>Live Preview • Лист A4 (210 × 297 мм)</span>
+              <span>{t.constructor.livePreviewLabel}</span>
             </div>
 
             <div className="flex items-center gap-1.5">
               <button
                 type="button"
                 onClick={() =>
-                  setPreviewZoom((z) => Math.max(0.55, Number((z - 0.1).toFixed(2))))
+                  setPreviewZoom((z) =>
+                    Math.max(0.55, Number((z - 0.1).toFixed(2)))
+                  )
                 }
                 className="p-1 rounded hover:bg-white/10 transition-colors"
-                title="Уменьшить масштаб"
+                title={t.constructor.zoomOutTitle}
               >
                 <ZoomOut className="w-3.5 h-3.5" />
               </button>
@@ -798,10 +1072,12 @@ export function DocumentConstructor({
               <button
                 type="button"
                 onClick={() =>
-                  setPreviewZoom((z) => Math.min(1.05, Number((z + 0.1).toFixed(2))))
+                  setPreviewZoom((z) =>
+                    Math.min(1.05, Number((z + 0.1).toFixed(2)))
+                  )
                 }
                 className="p-1 rounded hover:bg-white/10 transition-colors"
-                title="Увеличить масштаб"
+                title={t.constructor.zoomInTitle}
               >
                 <ZoomIn className="w-3.5 h-3.5" />
               </button>
@@ -818,7 +1094,10 @@ export function DocumentConstructor({
                 marginBottom: `${(previewZoom - 1) * 297}mm`,
               }}
             >
-              <A4DocumentPreview document={doc} previewRef={previewRef} />
+              <A4DocumentPreview
+                document={localizedDoc}
+                previewRef={previewRef}
+              />
             </div>
           </div>
         </div>

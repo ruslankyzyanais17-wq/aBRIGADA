@@ -1,3 +1,5 @@
+export type AppLanguage = "ru" | "kz" | "en";
+
 export type DocumentTemplateId = "aosr" | "avr" | "structures" | "geodesy";
 
 export type DocumentStatus = "draft" | "review" | "signed";
@@ -7,6 +9,17 @@ export type ParticipantRole =
   | "contractor"
   | "techSupervision"
   | "authorSupervision";
+
+export type SignatoryRole =
+  | "customer"
+  | "contractor"
+  | "techSupervision"
+  | "authorSupervision"
+  | "gip"
+  | "subcontractor"
+  | "siteManager"
+  | "ptoEngineer"
+  | "geodesist";
 
 export interface Folder {
   id: string;
@@ -36,6 +49,8 @@ export interface ConstructionDocument {
   id: string;
   /** Parent folder id in the file manager */
   folderId: string | null;
+  /** Optional linked construction project ID from DB */
+  projectId?: string | null;
   /** Optional custom display name when renamed in the file manager */
   fileName?: string;
   number: string;
@@ -83,6 +98,7 @@ export interface GenerateDocRequest {
   docType: DocumentTemplateId;
   workName: string;
   objectName?: string;
+  language?: AppLanguage;
 }
 
 export interface GenerateDocResponse {
@@ -95,4 +111,74 @@ export interface GenerateDocResponse {
   nextWorkPermission: string;
   suggestedAttachments: string;
   normativeCodes: string[];
+}
+
+/* ============================================================================
+ * Database User, Signatory, Project, Certificate & Audit Types
+ * ========================================================================== */
+
+export interface UserProfile {
+  id: string;
+  email: string;
+  fullName: string;
+  position: string;
+  organization: string;
+  bin: string;
+  phone: string;
+  city: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SignatoryRecord {
+  id: string;
+  userId: string;
+  role: SignatoryRole;
+  fullName: string;
+  position: string;
+  organization: string;
+  bin: string;
+  attestationNumber: string;
+  orderInfo: string;
+  phone: string;
+  email: string;
+  isDefault: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ConstructionProjectRecord {
+  id: string;
+  userId: string;
+  name: string;
+  address: string;
+  city: string;
+  cadastralNumber: string;
+  permitNumber: string;
+  customerOrg: string;
+  contractorOrg: string;
+  status: "active" | "completed" | "paused";
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface MaterialCertificateRecord {
+  id: string;
+  userId: string;
+  materialName: string;
+  standardCode: string;
+  certificateNumber: string;
+  supplier: string;
+  validUntil: string;
+  createdAt: string;
+}
+
+export interface ActivityLogRecord {
+  id: string;
+  userId: string;
+  action: string;
+  entityType: string;
+  entityId: string | null;
+  summary: string;
+  createdAt: string;
 }

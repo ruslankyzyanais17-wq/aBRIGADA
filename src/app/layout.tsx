@@ -2,6 +2,8 @@ import type { Metadata } from "next";
 import { Inter } from "next/font/google";
 import "./globals.css";
 import { AppShell } from "@/components/layout/AppShell";
+import { LanguageProvider } from "@/lib/i18n/LanguageContext";
+import { AuthProvider } from "@/lib/auth/AuthContext";
 
 const inter = Inter({
   subsets: ["latin", "cyrillic"],
@@ -23,7 +25,11 @@ export default function RootLayout({
   return (
     <html lang="ru" className={inter.variable}>
       <body className="font-sans">
-        <AppShell>{children}</AppShell>
+        <LanguageProvider>
+          <AuthProvider>
+            <AppShell>{children}</AppShell>
+          </AuthProvider>
+        </LanguageProvider>
       </body>
     </html>
   );

@@ -1,12 +1,14 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
+  ArrowLeft,
   CheckCircle2,
   ChevronRight,
   Clock,
+  Database,
   ExternalLink,
   FilePenLine,
   FilePlus2,
@@ -33,7 +35,6 @@ import {
   DocumentTemplateId,
   Folder,
 } from "@/types/document";
-import { DOCUMENT_TEMPLATES, TEMPLATE_LIST } from "@/data/templates";
 import {
   getDescendantFolderIds,
   getFlattenedFolderOptions,
@@ -56,10 +57,19 @@ import {
 } from "@/lib/storage";
 import {
   computeSignedCount,
-  formatRuDate,
   getDocumentDisplayName,
   STATUS_META,
 } from "@/lib/utils";
+import { useAuth } from "@/lib/auth/AuthContext";
+import { useLanguage } from "@/lib/i18n/LanguageContext";
+import { PROFILE_TRANSLATIONS } from "@/lib/i18n/profileTranslations";
+import {
+  formatLocalizedDate,
+  getLocalizedFolderName,
+  getLocalizedTemplate,
+  getLocalizedTemplates,
+} from "@/lib/i18n/translations";
+import { getLocalizedDocDisplay } from "@/lib/i18n/demoLocalization";
 import { FolderTree } from "./FolderTree";
 import { ContextMenu } from "./ContextMenu";
 import {
@@ -92,6 +102,11 @@ export function FileManager() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const folderQueryParam = searchParams.get("folder");
+  const { user, loading: authLoading } = useAuth();
+  const { language, t } = useLanguage();
+  const cdb = PROFILE_TRANSLATIONS[language].constructorDb;
+  const workspaceRef = useRef<HTMLDivElement>(null);
+  const lastSyncedParamRef = useRef<string | null | undefined>(undefined);
 
   const [folders, setFolders] = useState<Folder[]>([]);
   const [documents, setDocuments] = useState<ConstructionDocument[]>([]);
@@ -127,19 +142,64 @@ export function FileManager() {
   // Active modal state
   const [activeModal, setActiveModal] = useState<ActiveModal>(null);
 
-  useEffect(() => {
-    const loadedFolders = getFolders();
-    const loadedDocs = getDocuments();
-    setFolders(loadedFolders);
-    setDocuments(loadedDocs);
-    if (loadedFolders.length > 0) {
-      setBulkTargetFolderId(loadedFolders[0].id);
-    }
-    setLoaded(true);
-  }, []);
+  const localizedTemplates = useMemo(
+    () => getLocalizedTemplates(language),
+    [language]
+  );
 
   useEffect(() => {
+    if (authLoading) return;
+    let cancelled = false;
+
+    const loadData = async () => {
+      if (user) {
+        try {
+          const [fRes, dRes] = await Promise.all([
+            fetch("/api/folders", { cache: "no-store" }),
+            fetch("/api/documents", { cache: "no-store" }),
+          ]);
+          if (!cancelled && fRes.ok && dRes.ok) {
+            const fData = (await fRes.json()) as { folders: Folder[] };
+            const dData = (await dRes.json()) as {
+              documents: ConstructionDocument[];
+            };
+            const loadedFolders = fData.folders ?? [];
+            const loadedDocs = dData.documents ?? [];
+            setFolders(loadedFolders);
+            setDocuments(loadedDocs);
+            if (loadedFolders.length > 0) {
+              setBulkTargetFolderId(loadedFolders[0].id);
+            }
+            setLoaded(true);
+            return;
+          }
+        } catch {
+          // Fallback to local
+        }
+      }
+
+      if (cancelled) return;
+      const loadedFolders = getFolders();
+      const loadedDocs = getDocuments();
+      setFolders(loadedFolders);
+      setDocuments(loadedDocs);
+      if (loadedFolders.length > 0) {
+        setBulkTargetFolderId(loadedFolders[0].id);
+      }
+      setLoaded(true);
+    };
+
+    void loadData();
+    return () => {
+      cancelled = true;
+    };
+  }, [authLoading, user]);
+
+  // Sync from URL only on initial load or when URL param actually changes
+  useEffect(() => {
     if (!loaded) return;
+    if (lastSyncedParamRef.current === folderQueryParam) return;
+    lastSyncedParamRef.current = folderQueryParam;
 
     if (folderQueryParam && folders.some((f) => f.id === folderQueryParam)) {
       setSelectedFolderId(folderQueryParam);
@@ -171,6 +231,8 @@ export function FileManager() {
   const handleSelectFolder = (folderId: string | null) => {
     setSelectedFolderId(folderId);
     setSelectedDocIds(new Set());
+    lastSyncedParamRef.current = folderId;
+
     if (folderId) {
       const crumbs = getFolderBreadcrumbs(folderId, folders);
       setExpandedIds((prev) => {
@@ -183,6 +245,16 @@ export function FileManager() {
       });
     } else {
       router.replace("/", { scroll: false });
+    }
+
+    // On narrow viewports where sidebar stacks above workspace, scroll the opened folder into view
+    if (typeof window !== "undefined" && window.innerWidth < 768) {
+      window.requestAnimationFrame(() => {
+        workspaceRef.current?.scrollIntoView({
+          behavior: "smooth",
+          block: "start",
+        });
+      });
     }
   };
 
@@ -204,13 +276,21 @@ export function FileManager() {
   );
 
   const flattenedFolderOptions = useMemo(
-    () => getFlattenedFolderOptions(folders),
-    [folders]
+    () =>
+      getFlattenedFolderOptions(folders).map((opt) => ({
+        ...opt,
+        displayLabel: `${opt.depth === 0 ? "" : "— ".repeat(opt.depth)}${getLocalizedFolderName(opt.folder, language)}`,
+      })),
+    [folders, language]
   );
 
   const currentFolder = selectedFolderId
     ? folderMap.get(selectedFolderId) ?? null
     : null;
+
+  const currentFolderDisplayName = currentFolder
+    ? getLocalizedFolderName(currentFolder, language)
+    : t.fileManager.allDocuments;
 
   const breadcrumbs = useMemo(
     () => getFolderBreadcrumbs(selectedFolderId, folders),
@@ -228,8 +308,11 @@ export function FileManager() {
       (f) => f.parentId === selectedFolderId
     );
     if (!q) return directChildren;
-    return directChildren.filter((f) => f.name.toLowerCase().includes(q));
-  }, [folders, selectedFolderId, searchQuery]);
+    return directChildren.filter((f) => {
+      const locName = getLocalizedFolderName(f, language).toLowerCase();
+      return locName.includes(q) || f.name.toLowerCase().includes(q);
+    });
+  }, [folders, selectedFolderId, searchQuery, language]);
 
   const visibleDocuments = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -242,15 +325,18 @@ export function FileManager() {
       if (statusFilter !== "all" && doc.status !== statusFilter) return false;
       if (typeFilter !== "all" && doc.templateId !== typeFilter) return false;
       if (!q) return true;
-      const displayName = getDocumentDisplayName(doc).toLowerCase();
+      const localized = getLocalizedDocDisplay(doc, language);
+      const displayName = getDocumentDisplayName(localized).toLowerCase();
       return (
         displayName.includes(q) ||
+        localized.workName.toLowerCase().includes(q) ||
         doc.workName.toLowerCase().includes(q) ||
         doc.number.toLowerCase().includes(q) ||
+        localized.objectName.toLowerCase().includes(q) ||
         doc.objectName.toLowerCase().includes(q)
       );
     });
-  }, [documents, selectedFolderId, searchQuery, statusFilter, typeFilter]);
+  }, [documents, selectedFolderId, searchQuery, statusFilter, typeFilter, language]);
 
   const stats = useMemo(
     () => ({
@@ -266,7 +352,10 @@ export function FileManager() {
    * File Distribution (Single, Bulk, Drag & Drop, Auto-Sort, Undo)
    * ======================================================================== */
 
-  const executeMoveDocuments = (docIds: string[], targetFolderId: string) => {
+  const executeMoveDocuments = async (
+    docIds: string[],
+    targetFolderId: string
+  ) => {
     if (docIds.length === 0) return;
     const targetFolder = folderMap.get(targetFolderId);
     if (!targetFolder) return;
@@ -280,24 +369,60 @@ export function FileManager() {
     );
     if (!actuallyChanged) return;
 
-    const nextDocs = moveMultipleDocumentsToFolder(docIds, targetFolderId);
-    setDocuments(nextDocs);
+    if (user) {
+      const res = await fetch("/api/documents/bulk", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "move",
+          ids: docIds,
+          targetFolderId,
+        }),
+      });
+      if (res.ok) {
+        const data = (await res.json()) as {
+          documents: ConstructionDocument[];
+        };
+        setDocuments(data.documents ?? []);
+      }
+    } else {
+      const nextDocs = moveMultipleDocumentsToFolder(docIds, targetFolderId);
+      setDocuments(nextDocs);
+    }
     setSelectedDocIds(new Set());
 
+    const folderLabel = getLocalizedFolderName(targetFolder, language);
     const label =
       docIds.length === 1
-        ? `Документ перемещен в папку «${targetFolder.name}»`
-        : `Перемещено документов (${docIds.length}) в папку «${targetFolder.name}»`;
+        ? t.fileManager.toastMovedOne(folderLabel)
+        : t.fileManager.toastMovedMany(docIds.length, folderLabel);
     showMoveToast(label, previousState);
   };
 
-  const handleUndoMove = () => {
+  const handleUndoMove = async () => {
     if (!toast?.previousState) return;
-    setDocuments(restoreDocumentFolders(toast.previousState));
+    if (user) {
+      const res = await fetch("/api/documents/bulk", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "restore",
+          previousState: toast.previousState,
+        }),
+      });
+      if (res.ok) {
+        const data = (await res.json()) as {
+          documents: ConstructionDocument[];
+        };
+        setDocuments(data.documents ?? []);
+      }
+    } else {
+      setDocuments(restoreDocumentFolders(toast.previousState));
+    }
     setToast(null);
   };
 
-  const handleAutoSort = (ids?: string[]) => {
+  const handleAutoSort = async (ids?: string[]) => {
     const scope = ids
       ? documents.filter((d) => ids.includes(d.id))
       : documents;
@@ -306,14 +431,28 @@ export function FileManager() {
       folderId: d.folderId,
     }));
 
-    const nextDocs = autoSortDocumentsByTemplate(ids);
-    setDocuments(nextDocs);
+    if (user) {
+      const res = await fetch("/api/documents/bulk", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "autoSort", ids }),
+      });
+      if (res.ok) {
+        const data = (await res.json()) as {
+          documents: ConstructionDocument[];
+        };
+        setDocuments(data.documents ?? []);
+      }
+    } else {
+      const nextDocs = autoSortDocumentsByTemplate(ids);
+      setDocuments(nextDocs);
+    }
     setSelectedDocIds(new Set());
 
     showMoveToast(
       ids
-        ? `Выбранные документы (${ids.length}) распределены по базовым папкам РК`
-        : "Все документы автоматически распределены по базовым папкам РК",
+        ? t.fileManager.toastAutoSortedSelected(ids.length)
+        : t.fileManager.toastAutoSortedAll,
       previousState
     );
   };
@@ -394,11 +533,38 @@ export function FileManager() {
    * CRUD Handlers (Folders & Files)
    * ======================================================================== */
 
-  const handleCreateFolderSubmit = (
+  const handleCreateFolderSubmit = async (
     parentFolder: Folder | null,
     name: string,
     defaultTemplateType: DocumentTemplateId | null
   ) => {
+    if (user) {
+      const res = await fetch("/api/folders", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name,
+          parentId: parentFolder ? parentFolder.id : null,
+          defaultTemplateType,
+        }),
+      });
+      if (res.ok) {
+        const data = (await res.json()) as {
+          folder: Folder | null;
+          folders: Folder[];
+        };
+        setFolders(data.folders ?? []);
+        if (parentFolder) {
+          setExpandedIds((prev) => new Set(prev).add(parentFolder.id));
+        }
+        setActiveModal(null);
+        if (data.folder && (parentFolder?.id ?? null) === selectedFolderId) {
+          handleSelectFolder(data.folder.id);
+        }
+      }
+      return;
+    }
+
     const { folders: nextFolders, created } = createFolder({
       name,
       parentId: parentFolder ? parentFolder.id : null,
@@ -414,15 +580,48 @@ export function FileManager() {
     }
   };
 
-  const handleRenameFolderSubmit = (folder: Folder, newName: string) => {
+  const handleRenameFolderSubmit = async (folder: Folder, newName: string) => {
+    if (user) {
+      const res = await fetch(`/api/folders/${encodeURIComponent(folder.id)}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: newName }),
+      });
+      if (res.ok) {
+        const data = (await res.json()) as { folders: Folder[] };
+        setFolders(data.folders ?? []);
+      }
+      setActiveModal(null);
+      return;
+    }
+
     setFolders(renameFolder(folder.id, newName));
     setActiveModal(null);
   };
 
-  const handleDeleteFolderConfirm = (folder: Folder) => {
+  const handleDeleteFolderConfirm = async (folder: Folder) => {
     const descendants = getDescendantFolderIds(folder.id, folders);
     const removedSet = new Set([folder.id, ...descendants]);
     const fallbackParentId = folder.parentId;
+
+    if (user) {
+      const res = await fetch(`/api/folders/${encodeURIComponent(folder.id)}`, {
+        method: "DELETE",
+      });
+      if (res.ok) {
+        const data = (await res.json()) as {
+          folders: Folder[];
+          documents: ConstructionDocument[];
+        };
+        setFolders(data.folders ?? []);
+        setDocuments(data.documents ?? []);
+      }
+      setActiveModal(null);
+      if (selectedFolderId && removedSet.has(selectedFolderId)) {
+        handleSelectFolder(fallbackParentId);
+      }
+      return;
+    }
 
     const { folders: nextFolders, documents: nextDocs } = deleteFolderCascade(
       folder.id
@@ -436,10 +635,26 @@ export function FileManager() {
     }
   };
 
-  const handleRenameDocSubmit = (
+  const handleRenameDocSubmit = async (
     doc: ConstructionDocument,
     newName: string
   ) => {
+    if (user) {
+      const res = await fetch(`/api/documents/${encodeURIComponent(doc.id)}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ fileName: newName }),
+      });
+      if (res.ok) {
+        const data = (await res.json()) as {
+          documents: ConstructionDocument[];
+        };
+        setDocuments(data.documents ?? []);
+      }
+      setActiveModal(null);
+      return;
+    }
+
     setDocuments(renameDocument(doc.id, newName));
     setActiveModal(null);
   };
@@ -448,12 +663,24 @@ export function FileManager() {
     doc: ConstructionDocument,
     targetFolderId: string
   ) => {
-    executeMoveDocuments([doc.id], targetFolderId);
+    void executeMoveDocuments([doc.id], targetFolderId);
     setActiveModal(null);
   };
 
-  const handleDeleteDocConfirm = (doc: ConstructionDocument) => {
-    setDocuments(deleteDocument(doc.id));
+  const handleDeleteDocConfirm = async (doc: ConstructionDocument) => {
+    if (user) {
+      const res = await fetch(`/api/documents/${encodeURIComponent(doc.id)}`, {
+        method: "DELETE",
+      });
+      if (res.ok) {
+        const data = (await res.json()) as {
+          documents: ConstructionDocument[];
+        };
+        setDocuments(data.documents ?? []);
+      }
+    } else {
+      setDocuments(deleteDocument(doc.id));
+    }
     setSelectedDocIds((prev) => {
       const next = new Set(prev);
       next.delete(doc.id);
@@ -462,18 +689,42 @@ export function FileManager() {
     setActiveModal(null);
   };
 
-  const handleQuickEditSave = (updated: ConstructionDocument) => {
-    const { documents: nextDocs, savedDoc } = saveDocument(updated);
-    setDocuments(nextDocs);
+  const handleQuickEditSave = async (updated: ConstructionDocument) => {
+    let savedDoc = updated;
+    if (user) {
+      const res = await fetch("/api/documents", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(updated),
+      });
+      if (res.ok) {
+        const data = (await res.json()) as {
+          document: ConstructionDocument;
+          documents: ConstructionDocument[];
+        };
+        setDocuments(data.documents ?? []);
+        if (data.document) savedDoc = data.document;
+      }
+    } else {
+      const result = saveDocument(updated);
+      setDocuments(result.documents);
+      savedDoc = result.savedDoc;
+    }
     setQuickEditDoc(null);
 
-    const folderName = savedDoc.folderId
-      ? folderMap.get(savedDoc.folderId)?.name
+    const targetFolder = savedDoc.folderId
+      ? folderMap.get(savedDoc.folderId)
       : null;
+    const folderName = targetFolder
+      ? getLocalizedFolderName(targetFolder, language)
+      : null;
+    const docDisplay = getDocumentDisplayName(
+      getLocalizedDocDisplay(savedDoc, language)
+    );
     showMoveToast(
       folderName
-        ? `Документ «${getDocumentDisplayName(savedDoc)}» сохранен (папка: «${folderName}»)`
-        : `Документ «${getDocumentDisplayName(savedDoc)}» обновлен`
+        ? t.fileManager.toastDocSavedInFolder(docDisplay, folderName)
+        : t.fileManager.toastDocUpdated(docDisplay)
     );
   };
 
@@ -521,17 +772,20 @@ export function FileManager() {
     };
   };
 
+  const recommendedTemplateMeta = recommendedTemplate
+    ? getLocalizedTemplate(recommendedTemplate, language)
+    : null;
+
   return (
     <div className="space-y-5">
       {/* Page Header + Compact KPI Strip */}
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-navy-950">
-            Файловый менеджер ПТО
+            {t.fileManager.pageTitle}
           </h1>
           <p className="text-sm text-graphite-600 mt-0.5">
-            Распределяйте документы по папкам перетаскиванием (Drag &amp; Drop),
-            через селектор папки или массово — и редактируйте файлы на месте
+            {t.fileManager.pageSubtitle}
           </p>
         </div>
 
@@ -539,31 +793,72 @@ export function FileManager() {
         <div className="flex flex-wrap items-center gap-2">
           <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-white border border-graphite-200 text-xs shadow-sm">
             <FileText className="w-3.5 h-3.5 text-navy-800" />
-            <span className="text-graphite-500">Всего:</span>
+            <span className="text-graphite-500">{t.fileManager.kpiTotal}</span>
             <span className="font-bold text-navy-950">{stats.total}</span>
           </div>
           <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-white border border-graphite-200 text-xs shadow-sm">
             <FilePenLine className="w-3.5 h-3.5 text-slate-500" />
-            <span className="text-graphite-500">Черновики:</span>
+            <span className="text-graphite-500">{t.fileManager.kpiDrafts}</span>
             <span className="font-bold text-slate-700">{stats.draft}</span>
           </div>
           <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-white border border-graphite-200 text-xs shadow-sm">
             <Clock className="w-3.5 h-3.5 text-amber-600" />
-            <span className="text-graphite-500">Согласование:</span>
+            <span className="text-graphite-500">{t.fileManager.kpiReview}</span>
             <span className="font-bold text-amber-700">{stats.review}</span>
           </div>
           <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-white border border-graphite-200 text-xs shadow-sm">
             <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-            <span className="text-graphite-500">Подписано:</span>
+            <span className="text-graphite-500">{t.fileManager.kpiSigned}</span>
             <span className="font-bold text-emerald-700">{stats.signed}</span>
           </div>
         </div>
       </div>
 
-      {/* Two-Panel Cloud Drive Layout */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+      {/* DB / Guest Sync Strip */}
+      {!authLoading && (
+        <div
+          className={`rounded-xl border px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 text-xs ${
+            user
+              ? "bg-emerald-50/70 border-emerald-200 text-emerald-900"
+              : "bg-navy-50/60 border-navy-200/70 text-navy-900"
+          }`}
+        >
+          <div className="flex items-center gap-2">
+            <Database
+              className={`w-3.5 h-3.5 shrink-0 ${
+                user ? "text-emerald-600" : "text-navy-700"
+              }`}
+            />
+            {user ? (
+              <span className="font-medium">
+                {cdb.dbSyncBanner} ({user.fullName})
+              </span>
+            ) : (
+              <span>{cdb.guestSyncBanner}</span>
+            )}
+          </div>
+          {user ? (
+            <Link
+              href="/profile"
+              className="font-bold text-emerald-800 hover:underline"
+            >
+              {PROFILE_TRANSLATIONS[language].navProfile} →
+            </Link>
+          ) : (
+            <Link
+              href="/auth"
+              className="font-bold text-navy-900 hover:underline"
+            >
+              {cdb.signInLink} →
+            </Link>
+          )}
+        </div>
+      )}
+
+      {/* Two-Panel Cloud Drive Layout (side-by-side from md: 768px+) */}
+      <div className="grid grid-cols-1 md:grid-cols-12 gap-5 items-start">
         {/* LEFT SIDEBAR: Recursive Folder Tree (Drop Targets) */}
-        <div className="lg:col-span-4 xl:col-span-3">
+        <div className="md:col-span-4 xl:col-span-3">
           <FolderTree
             folders={folders}
             documents={documents}
@@ -594,13 +889,16 @@ export function FileManager() {
         </div>
 
         {/* MAIN WORKSPACE */}
-        <div className="lg:col-span-8 xl:col-span-9 space-y-4">
+        <div
+          ref={workspaceRef}
+          className="md:col-span-8 xl:col-span-9 space-y-4 scroll-mt-20"
+        >
           <div className="bg-white rounded-xl border border-graphite-200 shadow-sm">
             {/* Breadcrumbs & Action Bar */}
             <div className="p-4 border-b border-graphite-200 space-y-3 bg-graphite-50/50 rounded-t-xl">
               {/* Clickable + Droppable Breadcrumbs */}
               <nav
-                aria-label="Навигация по папкам"
+                aria-label={t.fileManager.breadcrumbsAria}
                 className="flex flex-wrap items-center gap-1 text-xs"
               >
                 <button
@@ -613,12 +911,13 @@ export function FileManager() {
                   }`}
                 >
                   <HardDrive className="w-3.5 h-3.5" />
-                  <span>Все документы</span>
+                  <span>{t.fileManager.allDocuments}</span>
                 </button>
 
                 {breadcrumbs.map((crumb, idx) => {
                   const isLast = idx === breadcrumbs.length - 1;
                   const isDragTarget = dragOverFolderId === crumb.id;
+                  const crumbLabel = getLocalizedFolderName(crumb, language);
                   return (
                     <React.Fragment key={crumb.id}>
                       <ChevronRight className="w-3.5 h-3.5 text-graphite-400 shrink-0" />
@@ -636,7 +935,7 @@ export function FileManager() {
                           )
                         }
                         onDrop={(e) => handleDropDocsToFolder(crumb.id, e)}
-                        className={`px-2 py-1 rounded-md transition-all truncate max-w-[220px] ${
+                        className={`px-2 py-1 rounded-md transition-all truncate max-w-[240px] ${
                           isDragTarget
                             ? "bg-sky-100 text-navy-950 ring-2 ring-navy-700 font-semibold"
                             : isLast
@@ -644,7 +943,7 @@ export function FileManager() {
                             : "text-graphite-600 hover:bg-graphite-100 hover:text-navy-900 font-medium"
                         }`}
                       >
-                        {crumb.name}
+                        {crumbLabel}
                       </button>
                     </React.Fragment>
                   );
@@ -653,15 +952,27 @@ export function FileManager() {
 
               {/* Current Folder Title + Action Buttons */}
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div className="flex flex-wrap items-center gap-2.5 min-w-0">
+                <div className="flex flex-wrap items-center gap-2 min-w-0">
+                  {currentFolder && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleSelectFolder(currentFolder.parentId ?? null)
+                      }
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-graphite-200 bg-white text-xs font-semibold text-graphite-700 hover:bg-graphite-100 hover:text-navy-900 transition-colors shrink-0"
+                    >
+                      <ArrowLeft className="w-3.5 h-3.5" />
+                      <span>{t.fileManager.backToAll}</span>
+                    </button>
+                  )}
                   <h2 className="text-lg font-bold text-navy-950 truncate">
-                    {currentFolder ? currentFolder.name : "Все документы"}
+                    {currentFolderDisplayName}
                   </h2>
-                  {recommendedTemplate && currentFolder && (
+                  {recommendedTemplateMeta && currentFolder && (
                     <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-navy-50 text-navy-800 border border-navy-200/70 text-[11px] font-semibold">
                       <Sparkles className="w-3 h-3" />
-                      Шаблон:{" "}
-                      {DOCUMENT_TEMPLATES[recommendedTemplate].shortTitle}
+                      {t.fileManager.templateBadgePrefix}{" "}
+                      {recommendedTemplateMeta.shortTitle}
                     </span>
                   )}
                 </div>
@@ -671,11 +982,11 @@ export function FileManager() {
                     <button
                       type="button"
                       onClick={() => handleAutoSort()}
-                      title="Автоматически разложить все документы по базовым папкам по типу акта"
+                      title={t.fileManager.autoSortTitle}
                       className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-navy-200 bg-navy-50/70 text-xs font-semibold text-navy-900 hover:bg-navy-100 transition-colors"
                     >
                       <Wand2 className="w-3.5 h-3.5 text-navy-800" />
-                      <span>Автосортировка</span>
+                      <span>{t.fileManager.autoSort}</span>
                     </button>
                   )}
 
@@ -691,18 +1002,36 @@ export function FileManager() {
                   >
                     <FolderPlus className="w-4 h-4 text-navy-800" />
                     <span>
-                      {currentFolder ? "+ Создать подпапку" : "+ Новая папка"}
+                      {currentFolder
+                        ? t.fileManager.createSubfolderBtn
+                        : `+ ${t.fileManager.newFolder}`}
                     </span>
                   </button>
 
-                  <button
-                    type="button"
-                    onClick={() => setActiveModal({ type: "pickTemplate" })}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-navy-900 text-white text-xs font-semibold hover:bg-navy-800 transition-colors shadow-sm"
-                  >
-                    <FilePlus2 className="w-4 h-4" />
-                    <span>+ Добавить документ</span>
-                  </button>
+                  {currentFolder && recommendedTemplateMeta ? (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleSelectTemplateForNewDoc(recommendedTemplateMeta.id)
+                      }
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-navy-900 text-white text-xs font-semibold hover:bg-navy-800 transition-colors shadow-sm"
+                    >
+                      <FilePlus2 className="w-4 h-4" />
+                      <span>
+                        {t.fileManager.createInFolderPrefix}{" "}
+                        {recommendedTemplateMeta.shortTitle}
+                      </span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setActiveModal({ type: "pickTemplate" })}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-navy-900 text-white text-xs font-semibold hover:bg-navy-800 transition-colors shadow-sm"
+                    >
+                      <FilePlus2 className="w-4 h-4" />
+                      <span>{t.fileManager.addDocument}</span>
+                    </button>
+                  )}
                 </div>
               </div>
             </div>
@@ -715,7 +1044,7 @@ export function FileManager() {
                     {selectedDocIds.size}
                   </span>
                   <span className="font-semibold">
-                    Выбрано документов для распределения:
+                    {t.fileManager.selectedForDistribution}
                   </span>
                 </div>
 
@@ -723,12 +1052,12 @@ export function FileManager() {
                   <select
                     value={bulkTargetFolderId}
                     onChange={(e) => setBulkTargetFolderId(e.target.value)}
-                    aria-label="Целевая папка для перемещения"
+                    aria-label={t.fileManager.targetFolderAria}
                     className="px-2.5 py-1.5 rounded-lg bg-white text-graphite-900 text-xs font-medium border border-navy-700 focus:outline-none max-w-[230px]"
                   >
                     {flattenedFolderOptions.map((opt) => (
                       <option key={opt.folder.id} value={opt.folder.id}>
-                        {opt.label}
+                        {opt.displayLabel}
                       </option>
                     ))}
                   </select>
@@ -745,7 +1074,7 @@ export function FileManager() {
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sky-400 text-navy-950 text-xs font-bold hover:bg-sky-300 transition-colors disabled:opacity-50"
                   >
                     <FolderInput className="w-3.5 h-3.5" />
-                    <span>Переместить</span>
+                    <span>{t.fileManager.moveBtn}</span>
                   </button>
 
                   <button
@@ -756,14 +1085,14 @@ export function FileManager() {
                     className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white text-xs font-semibold transition-colors"
                   >
                     <Wand2 className="w-3.5 h-3.5" />
-                    <span>По типу акта</span>
+                    <span>{t.fileManager.byActType}</span>
                   </button>
 
                   <button
                     type="button"
                     onClick={() => setSelectedDocIds(new Set())}
                     className="p-1.5 rounded-lg text-navy-200 hover:text-white hover:bg-white/10"
-                    title="Снять выделение"
+                    title={t.fileManager.clearSelection}
                   >
                     <X className="w-4 h-4" />
                   </button>
@@ -779,7 +1108,7 @@ export function FileManager() {
                   type="text"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Поиск папок и документов по названию, номеру или объекту..."
+                  placeholder={t.fileManager.searchPlaceholder}
                   className="w-full pl-9 pr-3 py-1.5 text-xs rounded-lg border border-graphite-300 bg-white text-graphite-900 placeholder:text-graphite-400 focus:outline-none focus:ring-2 focus:ring-navy-800/20 focus:border-navy-800"
                 />
               </div>
@@ -792,11 +1121,11 @@ export function FileManager() {
                   onChange={(e) =>
                     setTypeFilter(e.target.value as DocumentTemplateId | "all")
                   }
-                  aria-label="Фильтр по типу документа"
+                  aria-label={t.fileManager.filterByTypeAria}
                   className="px-2.5 py-1.5 text-xs font-medium rounded-lg border border-graphite-300 bg-white text-graphite-800 focus:outline-none focus:ring-2 focus:ring-navy-800/20"
                 >
-                  <option value="all">Все типы</option>
-                  {TEMPLATE_LIST.map((tpl) => (
+                  <option value="all">{t.fileManager.allTypes}</option>
+                  {localizedTemplates.map((tpl) => (
                     <option key={tpl.id} value={tpl.id}>
                       {tpl.shortTitle}
                     </option>
@@ -808,23 +1137,25 @@ export function FileManager() {
                   onChange={(e) =>
                     setStatusFilter(e.target.value as DocumentStatus | "all")
                   }
-                  aria-label="Фильтр по статусу"
+                  aria-label={t.fileManager.filterByStatusAria}
                   className="px-2.5 py-1.5 text-xs font-medium rounded-lg border border-graphite-300 bg-white text-graphite-800 focus:outline-none focus:ring-2 focus:ring-navy-800/20"
                 >
-                  <option value="all">Все статусы</option>
-                  <option value="draft">Черновик</option>
-                  <option value="review">На согласовании</option>
-                  <option value="signed">Подписан</option>
+                  <option value="all">{t.fileManager.allStatuses}</option>
+                  <option value="draft">{t.status.draft}</option>
+                  <option value="review">{t.status.review}</option>
+                  <option value="signed">{t.status.signed}</option>
                 </select>
 
                 <button
                   type="button"
                   onClick={handleResetDemo}
-                  title="Восстановить базовые папки и демо-документы"
+                  title={t.fileManager.resetDemoTitle}
                   className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-lg border border-graphite-200 text-graphite-600 hover:bg-graphite-100 transition-colors"
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
-                  <span className="hidden sm:inline">Сброс демо</span>
+                  <span className="hidden sm:inline">
+                    {t.fileManager.resetDemo}
+                  </span>
                 </button>
               </div>
             </div>
@@ -836,27 +1167,44 @@ export function FileManager() {
                 <div className="p-4 bg-graphite-50/30">
                   <div className="flex items-center justify-between mb-3">
                     <span className="text-[11px] font-bold uppercase tracking-wider text-graphite-500">
-                      {currentFolder ? "Подпапки" : "Папки"} (
-                      {visibleSubfolders.length})
+                      {currentFolder
+                        ? t.fileManager.subfoldersHeading
+                        : t.fileManager.foldersHeading}{" "}
+                      ({visibleSubfolders.length})
                     </span>
                     <span className="text-[11px] text-graphite-400 hidden sm:inline">
-                      Можно перетащить файл прямо на карточку папки
+                      {t.fileManager.dragCardHint}
                     </span>
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-2 gap-3">
                     {visibleSubfolders.map((folder) => {
                       const { childFoldersCount, docsCount } =
                         getFolderItemSummary(folder.id);
                       const boundTpl = folder.defaultTemplateType
-                        ? DOCUMENT_TEMPLATES[folder.defaultTemplateType]
+                        ? getLocalizedTemplate(
+                            folder.defaultTemplateType,
+                            language
+                          )
                         : null;
                       const isDragTarget = dragOverFolderId === folder.id;
+                      const displayFolderName = getLocalizedFolderName(
+                        folder,
+                        language
+                      );
 
                       return (
                         <div
                           key={folder.id}
+                          role="button"
+                          tabIndex={0}
                           onClick={() => handleSelectFolder(folder.id)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter" || e.key === " ") {
+                              e.preventDefault();
+                              handleSelectFolder(folder.id);
+                            }
+                          }}
                           onDragOver={(e) => {
                             e.preventDefault();
                             e.dataTransfer.dropEffect = "move";
@@ -886,38 +1234,49 @@ export function FileManager() {
                             </div>
                             <div className="min-w-0">
                               <div
-                                className="text-xs font-bold text-navy-950 truncate"
-                                title={folder.name}
+                                className="text-xs font-bold text-navy-950 truncate group-hover:text-navy-800"
+                                title={displayFolderName}
                               >
-                                {folder.name}
+                                {displayFolderName}
                               </div>
                               <div className="text-[11px] text-graphite-500 mt-0.5 flex flex-wrap items-center gap-1.5">
                                 {isDragTarget ? (
                                   <span className="font-semibold text-navy-900">
-                                    Отпустите для перемещения сюда
+                                    {t.fileManager.dropToMoveHere}
                                   </span>
                                 ) : (
                                   <>
-                                    <span>{docsCount} док.</span>
+                                    <span>
+                                      {docsCount} {t.fileManager.docsShortCount}
+                                    </span>
                                     {childFoldersCount > 0 && (
-                                      <span>• {childFoldersCount} подпап.</span>
+                                      <span>
+                                        • {childFoldersCount}{" "}
+                                        {t.fileManager.subfoldersShortCount}
+                                      </span>
                                     )}
                                   </>
                                 )}
                               </div>
-                              {boundTpl && !isDragTarget && (
-                                <span className="inline-block mt-1.5 text-[10px] font-semibold px-1.5 py-0.5 rounded bg-navy-50 text-navy-800 border border-navy-200/70">
-                                  {boundTpl.shortTitle}
+                              <div className="mt-1.5 flex items-center gap-2">
+                                {boundTpl && !isDragTarget && (
+                                  <span className="inline-block text-[10px] font-semibold px-1.5 py-0.5 rounded bg-navy-50 text-navy-800 border border-navy-200/70">
+                                    {boundTpl.shortTitle}
+                                  </span>
+                                )}
+                                <span className="inline-flex items-center gap-0.5 text-[10.5px] font-semibold text-navy-700 opacity-75 group-hover:opacity-100">
+                                  {t.fileManager.openFolderHint}
+                                  <ChevronRight className="w-3 h-3" />
                                 </span>
-                              )}
+                              </div>
                             </div>
                           </div>
 
                           <ContextMenu
-                            ariaLabel={`Меню папки ${folder.name}`}
+                            ariaLabel={`${t.fileManager.folderActionsAria} ${displayFolderName}`}
                             items={[
                               {
-                                label: "Создать подпапку внутри",
+                                label: t.fileManager.menuCreateSubfolder,
                                 icon: FolderPlus,
                                 onClick: () =>
                                   setActiveModal({
@@ -926,7 +1285,7 @@ export function FileManager() {
                                   }),
                               },
                               {
-                                label: "Переименовать",
+                                label: t.fileManager.menuRename,
                                 icon: Pencil,
                                 onClick: () =>
                                   setActiveModal({
@@ -935,7 +1294,7 @@ export function FileManager() {
                                   }),
                               },
                               {
-                                label: "Удалить папку",
+                                label: t.fileManager.menuDeleteFolder,
                                 icon: Trash2,
                                 danger: true,
                                 dividerBefore: true,
@@ -958,17 +1317,16 @@ export function FileManager() {
               <div>
                 <div className="px-4 py-2.5 bg-white flex flex-wrap items-center justify-between gap-2 border-b border-graphite-100">
                   <span className="text-[11px] font-bold uppercase tracking-wider text-graphite-500">
-                    Документы ({visibleDocuments.length})
+                    {t.fileManager.documentsHeading} ({visibleDocuments.length})
                   </span>
                   <span className="text-[11px] text-graphite-400">
-                    Перетащите за значок ⋮⋮ или выберите нужную папку прямо в
-                    строке файла
+                    {t.fileManager.tableHint}
                   </span>
                 </div>
 
                 <div
                   className={`overflow-x-auto ${
-                    visibleDocuments.length > 0 ? "pb-36" : ""
+                    visibleDocuments.length > 0 ? "pb-20" : ""
                   }`}
                 >
                   <table className="w-full text-left border-collapse">
@@ -979,21 +1337,29 @@ export function FileManager() {
                             type="checkbox"
                             checked={allVisibleSelected}
                             onChange={toggleSelectAllVisible}
-                            aria-label="Выбрать все документы"
+                            aria-label={t.fileManager.selectAllAria}
                             className="rounded border-graphite-300 text-navy-900 focus:ring-navy-800 cursor-pointer"
                           />
                         </th>
-                        <th className="py-2.5 px-3">Документ / Работы</th>
-                        <th className="py-2.5 px-3 whitespace-nowrap">
-                          Папка (распределение)
+                        <th className="py-2.5 px-2.5">
+                          {t.fileManager.colDocumentWork}
                         </th>
-                        <th className="py-2.5 px-2 whitespace-nowrap">Тип</th>
-                        <th className="py-2.5 px-3 whitespace-nowrap">Дата</th>
-                        <th className="py-2.5 px-3 whitespace-nowrap">
-                          Статус
+                        {selectedFolderId === null && (
+                          <th className="py-2.5 px-2 whitespace-nowrap">
+                            {t.fileManager.colFolder}
+                          </th>
+                        )}
+                        <th className="py-2.5 px-2 whitespace-nowrap">
+                          {t.fileManager.colType}
                         </th>
-                        <th className="py-2.5 px-3 whitespace-nowrap text-right">
-                          Редактирование
+                        <th className="py-2.5 px-2 whitespace-nowrap">
+                          {t.fileManager.colDate}
+                        </th>
+                        <th className="py-2.5 px-2 whitespace-nowrap">
+                          {t.fileManager.colStatus}
+                        </th>
+                        <th className="py-2.5 px-2.5 whitespace-nowrap text-right">
+                          {t.fileManager.colActions}
                         </th>
                       </tr>
                     </thead>
@@ -1004,7 +1370,7 @@ export function FileManager() {
                             colSpan={7}
                             className="py-10 text-center text-xs text-graphite-500"
                           >
-                            Загрузка хранилища...
+                            {t.fileManager.loadingStorage}
                           </td>
                         </tr>
                       ) : visibleDocuments.length === 0 ? (
@@ -1018,23 +1384,43 @@ export function FileManager() {
                                 {searchQuery ||
                                 statusFilter !== "all" ||
                                 typeFilter !== "all"
-                                  ? "Документы по фильтру не найдены"
-                                  : "В этой папке пока нет документов"}
+                                  ? t.fileManager.noDocsFilteredTitle
+                                  : t.fileManager.emptyFolderTitle}
                               </p>
                               <p className="text-xs text-graphite-500">
-                                Перетащите сюда файлы из другого раздела или
-                                нажмите «+ Добавить документ».
+                                {t.fileManager.emptyFolderSubtitle}
                               </p>
-                              <div className="pt-2">
+                              <div className="pt-2 flex flex-wrap items-center justify-center gap-2">
+                                {recommendedTemplateMeta && currentFolder && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      handleSelectTemplateForNewDoc(
+                                        recommendedTemplateMeta.id
+                                      )
+                                    }
+                                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-navy-900 text-white text-xs font-semibold hover:bg-navy-800 transition-colors"
+                                  >
+                                    <FilePlus2 className="w-3.5 h-3.5" />
+                                    <span>
+                                      {t.fileManager.createInFolderPrefix}{" "}
+                                      {recommendedTemplateMeta.shortTitle}
+                                    </span>
+                                  </button>
+                                )}
                                 <button
                                   type="button"
                                   onClick={() =>
                                     setActiveModal({ type: "pickTemplate" })
                                   }
-                                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-navy-900 text-white text-xs font-semibold hover:bg-navy-800 transition-colors"
+                                  className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors ${
+                                    recommendedTemplateMeta && currentFolder
+                                      ? "border border-graphite-300 bg-white text-graphite-800 hover:bg-graphite-50"
+                                      : "bg-navy-900 text-white hover:bg-navy-800"
+                                  }`}
                                 >
                                   <FilePlus2 className="w-3.5 h-3.5" />
-                                  <span>+ Добавить документ</span>
+                                  <span>{t.fileManager.addDocument}</span>
                                 </button>
                               </div>
                             </div>
@@ -1042,10 +1428,18 @@ export function FileManager() {
                         </tr>
                       ) : (
                         visibleDocuments.map((doc) => {
-                          const template = DOCUMENT_TEMPLATES[doc.templateId];
+                          const localizedDoc = getLocalizedDocDisplay(
+                            doc,
+                            language
+                          );
+                          const template = getLocalizedTemplate(
+                            doc.templateId,
+                            language
+                          );
                           const statusMeta = STATUS_META[doc.status];
                           const signedCount = computeSignedCount(doc);
-                          const displayName = getDocumentDisplayName(doc);
+                          const displayName =
+                            getDocumentDisplayName(localizedDoc);
                           const isSelected = selectedDocIds.has(doc.id);
                           const isBeingDragged = draggingDocIds.includes(
                             doc.id
@@ -1055,14 +1449,15 @@ export function FileManager() {
                             <tr
                               key={doc.id}
                               draggable
+                              onClick={() => setQuickEditDoc(doc)}
                               onDragStart={(e) => handleDocDragStart(doc, e)}
                               onDragEnd={handleDocDragEnd}
-                              className={`transition-colors group ${
+                              className={`transition-colors group cursor-pointer ${
                                 isBeingDragged
                                   ? "opacity-45 bg-sky-50"
                                   : isSelected
                                   ? "bg-navy-50/70"
-                                  : "hover:bg-navy-50/35"
+                                  : "hover:bg-navy-50/40"
                               }`}
                             >
                               {/* Checkbox + Drag Handle */}
@@ -1075,11 +1470,11 @@ export function FileManager() {
                                     type="checkbox"
                                     checked={isSelected}
                                     onChange={() => toggleSelectDoc(doc.id)}
-                                    aria-label={`Выбрать ${displayName}`}
+                                    aria-label={displayName}
                                     className="rounded border-graphite-300 text-navy-900 focus:ring-navy-800 cursor-pointer"
                                   />
                                   <span
-                                    title="Перетащите файл в нужную папку"
+                                    title={t.fileManager.dragFileTitle}
                                     className="text-graphite-300 group-hover:text-graphite-500 cursor-grab active:cursor-grabbing"
                                   >
                                     <GripVertical className="w-4 h-4" />
@@ -1088,7 +1483,7 @@ export function FileManager() {
                               </td>
 
                               {/* File Name, Act Number & Object */}
-                              <td className="py-3 px-3 max-w-[260px]">
+                              <td className="py-3 px-2.5 max-w-[240px]">
                                 <div className="flex items-start gap-2.5">
                                   <div className="w-8 h-8 rounded-lg bg-navy-50 text-navy-800 flex items-center justify-center shrink-0 mt-0.5">
                                     <FileText className="w-4 h-4" />
@@ -1096,6 +1491,7 @@ export function FileManager() {
                                   <div className="min-w-0">
                                     <Link
                                       href={`/documents/${doc.id}`}
+                                      onClick={(e) => e.stopPropagation()}
                                       className="text-xs font-bold text-navy-950 hover:text-navy-700 hover:underline line-clamp-2"
                                     >
                                       {displayName}
@@ -1104,102 +1500,114 @@ export function FileManager() {
                                       <span className="font-mono font-medium text-graphite-600">
                                         {doc.number}
                                       </span>
-                                      <span>• {signedCount}/4 подп.</span>
+                                      <span>
+                                        • {signedCount}/4{" "}
+                                        {t.fileManager.signedShort}
+                                      </span>
                                     </div>
                                     <div className="text-[11px] text-graphite-400 truncate mt-0.5">
-                                      {doc.objectName}
+                                      {localizedDoc.objectName}
                                     </div>
                                   </div>
                                 </div>
                               </td>
 
-                              {/* Inline Folder Assignment Dropdown */}
-                              <td
-                                className="py-3 px-3 whitespace-nowrap"
-                                onClick={(e) => e.stopPropagation()}
-                              >
-                                <div className="inline-flex items-center gap-1.5 bg-graphite-50 border border-graphite-200 hover:border-navy-400 rounded-lg px-2 py-1 transition-colors">
-                                  <FolderIcon className="w-3.5 h-3.5 text-navy-700 shrink-0" />
-                                  <select
-                                    value={doc.folderId ?? ""}
-                                    onChange={(e) => {
-                                      if (e.target.value) {
-                                        executeMoveDocuments(
-                                          [doc.id],
-                                          e.target.value
-                                        );
-                                      }
-                                    }}
-                                    aria-label={`Папка для документа ${doc.number}`}
-                                    className="bg-transparent text-xs font-medium text-graphite-800 focus:outline-none max-w-[175px] cursor-pointer"
-                                  >
-                                    {flattenedFolderOptions.map((opt) => (
-                                      <option
-                                        key={opt.folder.id}
-                                        value={opt.folder.id}
-                                      >
-                                        {opt.label}
-                                      </option>
-                                    ))}
-                                  </select>
-                                </div>
-                              </td>
+                              {/* Inline Folder Assignment Dropdown (shown in All Documents view) */}
+                              {selectedFolderId === null && (
+                                <td
+                                  className="py-3 px-2 whitespace-nowrap"
+                                  onClick={(e) => e.stopPropagation()}
+                                >
+                                  <div className="inline-flex items-center gap-1 bg-graphite-50 border border-graphite-200 hover:border-navy-400 rounded-lg px-2 py-1 transition-colors">
+                                    <FolderIcon className="w-3.5 h-3.5 text-navy-700 shrink-0" />
+                                    <select
+                                      value={doc.folderId ?? ""}
+                                      onChange={(e) => {
+                                        if (e.target.value) {
+                                          executeMoveDocuments(
+                                            [doc.id],
+                                            e.target.value
+                                          );
+                                        }
+                                      }}
+                                      aria-label={`${t.fileManager.colFolder} ${doc.number}`}
+                                      className="bg-transparent text-xs font-medium text-graphite-800 focus:outline-none max-w-[130px] truncate cursor-pointer"
+                                    >
+                                      {flattenedFolderOptions.map((opt) => (
+                                        <option
+                                          key={opt.folder.id}
+                                          value={opt.folder.id}
+                                        >
+                                          {opt.displayLabel}
+                                        </option>
+                                      ))}
+                                    </select>
+                                  </div>
+                                </td>
+                              )}
 
                               <td className="py-3 px-2 whitespace-nowrap">
                                 <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-semibold bg-navy-50 text-navy-800 border border-navy-200/70">
-                                  {template?.shortTitle ?? doc.templateId}
+                                  {template.shortTitle}
                                 </span>
                               </td>
 
-                              <td className="py-3 px-3 whitespace-nowrap text-xs text-graphite-600">
-                                {formatRuDate(doc.date)}
+                              <td className="py-3 px-2 whitespace-nowrap text-xs text-graphite-600">
+                                {formatLocalizedDate(doc.date, language)}
                               </td>
 
-                              <td className="py-3 px-3 whitespace-nowrap">
+                              <td className="py-3 px-2 whitespace-nowrap">
                                 <span
-                                  className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium border ${statusMeta.badgeClass}`}
+                                  className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium border ${statusMeta.badgeClass}`}
                                 >
                                   <span
                                     className={`w-1.5 h-1.5 rounded-full ${statusMeta.dotClass}`}
                                   />
-                                  {statusMeta.label}
+                                  {t.status[doc.status]}
                                 </span>
                               </td>
 
-                              {/* Quick Edit + Context Menu */}
+                              {/* Quick Edit + Open A4 + Context Menu */}
                               <td
-                                className="py-3 px-3 whitespace-nowrap text-right"
+                                className="py-3 px-2.5 whitespace-nowrap text-right"
                                 onClick={(e) => e.stopPropagation()}
                               >
                                 <div className="inline-flex items-center gap-1.5">
                                   <button
                                     type="button"
                                     onClick={() => setQuickEditDoc(doc)}
-                                    title="Быстро отредактировать реквизиты, текст и папку файла"
+                                    title={t.fileManager.quickEditTitle}
                                     className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-graphite-200 bg-white text-[11px] font-semibold text-navy-900 hover:bg-navy-50 hover:border-navy-300 transition-colors"
                                   >
                                     <SlidersHorizontal className="w-3.5 h-3.5 text-navy-700" />
-                                    <span className="hidden xl:inline">
-                                      Изменить
-                                    </span>
+                                    <span>{t.fileManager.quickEditBtn}</span>
                                   </button>
 
+                                  <Link
+                                    href={`/documents/${doc.id}`}
+                                    title={t.fileManager.openA4Title}
+                                    className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg bg-navy-900 text-white text-[11px] font-semibold hover:bg-navy-800 transition-colors"
+                                  >
+                                    <ExternalLink className="w-3 h-3" />
+                                    <span>{t.fileManager.openA4Btn}</span>
+                                  </Link>
+
                                   <ContextMenu
-                                    ariaLabel={`Действия для документа ${doc.number}`}
+                                    ariaLabel={`${t.fileManager.docActionsAria} ${doc.number}`}
                                     items={[
                                       {
-                                        label: "Быстрое редактирование здесь",
+                                        label: t.fileManager.menuQuickEdit,
                                         icon: SlidersHorizontal,
                                         onClick: () => setQuickEditDoc(doc),
                                       },
                                       {
-                                        label: "Открыть в A4-конструкторе",
+                                        label: t.fileManager.menuOpenA4,
                                         icon: ExternalLink,
                                         onClick: () =>
                                           router.push(`/documents/${doc.id}`),
                                       },
                                       {
-                                        label: "Переименовать",
+                                        label: t.fileManager.menuRename,
                                         icon: Pencil,
                                         onClick: () =>
                                           setActiveModal({
@@ -1208,7 +1616,7 @@ export function FileManager() {
                                           }),
                                       },
                                       {
-                                        label: "Переместить в папку (дерево)",
+                                        label: t.fileManager.menuMoveTree,
                                         icon: FolderInput,
                                         onClick: () =>
                                           setActiveModal({
@@ -1217,7 +1625,7 @@ export function FileManager() {
                                           }),
                                       },
                                       {
-                                        label: "Удалить документ",
+                                        label: t.fileManager.menuDeleteDoc,
                                         icon: Trash2,
                                         danger: true,
                                         dividerBefore: true,
@@ -1244,9 +1652,7 @@ export function FileManager() {
         </div>
       </div>
 
-      {/* ====================================================================
-       * Toast Notification with Undo
-       * ================================================================== */}
+      {/* Toast Notification with Undo */}
       {toast && (
         <div className="fixed bottom-5 right-5 z-50 max-w-md rounded-xl bg-navy-950 text-white px-4 py-3 shadow-2xl border border-navy-800 flex items-center gap-3 text-xs">
           <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
@@ -1258,23 +1664,21 @@ export function FileManager() {
               className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-white/15 hover:bg-white/25 text-sky-200 font-semibold shrink-0 transition-colors"
             >
               <Undo2 className="w-3.5 h-3.5" />
-              <span>Отменить</span>
+              <span>{t.fileManager.undo}</span>
             </button>
           )}
           <button
             type="button"
             onClick={() => setToast(null)}
             className="text-navy-300 hover:text-white shrink-0"
-            aria-label="Закрыть уведомление"
+            aria-label={t.fileManager.closeToastAria}
           >
             <X className="w-3.5 h-3.5" />
           </button>
         </div>
       )}
 
-      {/* ====================================================================
-       * Quick Edit Slide-over Drawer
-       * ================================================================== */}
+      {/* Quick Edit Slide-over Drawer */}
       {quickEditDoc && (
         <QuickEditDrawer
           document={quickEditDoc}
@@ -1284,13 +1688,15 @@ export function FileManager() {
         />
       )}
 
-      {/* ====================================================================
-       * Modals (Create/Rename Folder, Rename/Move File, Delete, Template Picker)
-       * ================================================================== */}
+      {/* Modals */}
       {activeModal?.type === "createFolder" && (
         <FolderFormModal
           mode="create"
-          parentFolderName={activeModal.parentFolder?.name ?? null}
+          parentFolderName={
+            activeModal.parentFolder
+              ? getLocalizedFolderName(activeModal.parentFolder, language)
+              : null
+          }
           initialTemplateType={
             activeModal.parentFolder?.defaultTemplateType ?? null
           }
@@ -1304,7 +1710,7 @@ export function FileManager() {
       {activeModal?.type === "renameFolder" && (
         <FolderFormModal
           mode="rename"
-          initialName={activeModal.folder.name}
+          initialName={getLocalizedFolderName(activeModal.folder, language)}
           onClose={() => setActiveModal(null)}
           onSubmit={(newName) =>
             handleRenameFolderSubmit(activeModal.folder, newName)
@@ -1315,7 +1721,7 @@ export function FileManager() {
       {activeModal?.type === "deleteFolder" && (
         <DeleteConfirmModal
           entityType="folder"
-          name={activeModal.folder.name}
+          name={getLocalizedFolderName(activeModal.folder, language)}
           {...getDeleteFolderCounts(activeModal.folder.id)}
           onClose={() => setActiveModal(null)}
           onConfirm={() => handleDeleteFolderConfirm(activeModal.folder)}
@@ -1324,7 +1730,9 @@ export function FileManager() {
 
       {activeModal?.type === "renameDoc" && (
         <RenameDocumentModal
-          initialName={getDocumentDisplayName(activeModal.doc)}
+          initialName={getDocumentDisplayName(
+            getLocalizedDocDisplay(activeModal.doc, language)
+          )}
           docNumber={activeModal.doc.number}
           onClose={() => setActiveModal(null)}
           onSubmit={(newName) =>
@@ -1335,7 +1743,9 @@ export function FileManager() {
 
       {activeModal?.type === "moveDoc" && (
         <MoveDocumentModal
-          documentName={getDocumentDisplayName(activeModal.doc)}
+          documentName={getDocumentDisplayName(
+            getLocalizedDocDisplay(activeModal.doc, language)
+          )}
           currentFolderId={activeModal.doc.folderId}
           folders={folders}
           onClose={() => setActiveModal(null)}
@@ -1348,7 +1758,9 @@ export function FileManager() {
       {activeModal?.type === "deleteDoc" && (
         <DeleteConfirmModal
           entityType="document"
-          name={getDocumentDisplayName(activeModal.doc)}
+          name={getDocumentDisplayName(
+            getLocalizedDocDisplay(activeModal.doc, language)
+          )}
           onClose={() => setActiveModal(null)}
           onConfirm={() => handleDeleteDocConfirm(activeModal.doc)}
         />
@@ -1356,7 +1768,11 @@ export function FileManager() {
 
       {activeModal?.type === "pickTemplate" && (
         <TemplatePickerModal
-          currentFolderName={currentFolder?.name ?? null}
+          currentFolderName={
+            currentFolder
+              ? getLocalizedFolderName(currentFolder, language)
+              : null
+          }
           recommendedTemplate={recommendedTemplate}
           onClose={() => setActiveModal(null)}
           onSelectTemplate={handleSelectTemplateForNewDoc}

@@ -2,6 +2,7 @@
 
 import React, { useEffect, useRef, useState } from "react";
 import { Eraser, PenLine } from "lucide-react";
+import { useLanguage } from "@/lib/i18n/LanguageContext";
 
 interface SignatureCanvasProps {
   value: string | null;
@@ -9,6 +10,7 @@ interface SignatureCanvasProps {
 }
 
 export function SignatureCanvas({ value, onChange }: SignatureCanvasProps) {
+  const { t } = useLanguage();
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const isDrawingRef = useRef(false);
   const [hasStrokes, setHasStrokes] = useState(Boolean(value));
@@ -108,7 +110,7 @@ export function SignatureCanvas({ value, onChange }: SignatureCanvasProps) {
       <div className="flex items-center justify-between">
         <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-graphite-600">
           <PenLine className="w-3 h-3 text-navy-700" />
-          Графическая подпись (нарисуйте мышью или тачпадом)
+          {t.participant.canvasLabel}
         </span>
         {hasStrokes && (
           <button
@@ -117,7 +119,7 @@ export function SignatureCanvas({ value, onChange }: SignatureCanvasProps) {
             className="inline-flex items-center gap-1 text-[11px] font-medium text-graphite-500 hover:text-red-600 transition-colors"
           >
             <Eraser className="w-3 h-3" />
-            <span>Очистить</span>
+            <span>{t.participant.canvasClear}</span>
           </button>
         )}
       </div>
@@ -135,7 +137,7 @@ export function SignatureCanvas({ value, onChange }: SignatureCanvasProps) {
         />
         {!hasStrokes && (
           <div className="pointer-events-none absolute inset-0 flex items-center justify-center text-xs text-graphite-400">
-            Поставьте подпись здесь
+            {t.participant.canvasPlaceholder}
           </div>
         )}
       </div>

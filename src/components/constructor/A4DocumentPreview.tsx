@@ -2,8 +2,12 @@
 
 import React from "react";
 import { ConstructionDocument, ParticipantRole } from "@/types/document";
-import { DOCUMENT_TEMPLATES } from "@/data/templates";
-import { formatOfficialActDate, formatRuDate } from "@/lib/utils";
+import { useLanguage } from "@/lib/i18n/LanguageContext";
+import {
+  formatLocalizedDate,
+  formatLocalizedOfficialActDate,
+  getLocalizedTemplate,
+} from "@/lib/i18n/translations";
 
 interface A4DocumentPreviewProps {
   document: ConstructionDocument;
@@ -17,20 +21,12 @@ const PARTICIPANT_ORDER: ParticipantRole[] = [
   "authorSupervision",
 ];
 
-const ACT_INTRO_ACTION: Record<ConstructionDocument["templateId"], string> = {
-  aosr: "произвели осмотр скрытых работ, выполненных подрядной организацией",
-  avr: "произвели приемку выполненных строительно-монтажных работ, произведенных подрядной организацией",
-  structures:
-    "произвели осмотр и промежуточную приемку ответственных конструкций, выполненных подрядной организацией",
-  geodesy:
-    "произвели освидетельствование и приемку геодезической разбивочной основы, подготовленной организацией",
-};
-
 export function A4DocumentPreview({
   document: doc,
   previewRef,
 }: A4DocumentPreviewProps) {
-  const template = DOCUMENT_TEMPLATES[doc.templateId];
+  const { language, t } = useLanguage();
+  const template = getLocalizedTemplate(doc.templateId, language);
 
   return (
     <div
@@ -41,8 +37,8 @@ export function A4DocumentPreview({
       {/* Top Normative Reference Stamp */}
       <div className="flex justify-between items-start text-[8.5pt] text-slate-700 mb-3 border-b border-black/30 pb-1.5">
         <div>
-          <span className="font-semibold">Республика Казахстан</span> •
-          Исполнительная строительная документация
+          <span className="font-semibold">{t.a4.countryHeader}</span> •{" "}
+          {t.a4.docKindHeader}
         </div>
         <div className="text-right font-semibold">{template.standardRef}</div>
       </div>
@@ -50,13 +46,13 @@ export function A4DocumentPreview({
       {/* Object Header */}
       <div className="mb-3 space-y-1 text-[9.5pt]">
         <div className="flex gap-2">
-          <span className="font-bold shrink-0">Объект строительства:</span>
+          <span className="font-bold shrink-0">{t.a4.objectLabel}</span>
           <span className="flex-1 border-b border-black/60 pb-0.5">
             {doc.objectName || "____________________________________________"}
           </span>
         </div>
         <div className="flex gap-2">
-          <span className="font-bold shrink-0">Адрес объекта:</span>
+          <span className="font-bold shrink-0">{t.a4.addressLabel}</span>
           <span className="flex-1 border-b border-black/60 pb-0.5">
             {doc.objectAddress || "___________________________________________"}
           </span>
@@ -72,22 +68,21 @@ export function A4DocumentPreview({
           № {doc.number || "_____"}
         </div>
         <div className="flex justify-between items-center mt-2 text-[9.5pt]">
-          <span>{doc.city || "г. Астана"}</span>
-          <span>{formatOfficialActDate(doc.date)}</span>
+          <span>{doc.city || t.a4.cityFallback}</span>
+          <span>{formatLocalizedOfficialActDate(doc.date, language)}</span>
         </div>
       </div>
 
       {/* Commission Participants Intro */}
       <div className="mb-3">
-        <p className="font-bold text-[9.5pt] mb-1.5">
-          Настоящий акт составлен представителями:
-        </p>
+        <p className="font-bold text-[9.5pt] mb-1.5">{t.a4.commissionIntro}</p>
         <div className="space-y-1 text-[9.2pt]">
           {PARTICIPANT_ORDER.map((role) => {
             const p = doc.participants[role];
+            const roleLabel = t.roles[role] || p.roleLabel;
             return (
               <div key={role} className="grid grid-cols-[175px_1fr] gap-2">
-                <span className="font-semibold">{p.roleLabel}:</span>
+                <span className="font-semibold">{roleLabel}:</span>
                 <span className="border-b border-black/45 pb-0.5">
                   {[p.organization, p.position, p.fullName]
                     .filter(Boolean)
@@ -98,11 +93,11 @@ export function A4DocumentPreview({
           })}
         </div>
         <p className="mt-2 text-[9.5pt] italic">
-          {ACT_INTRO_ACTION[doc.templateId]}{" "}
+          {t.a4.introActions[doc.templateId]}{" "}
           <span className="not-italic font-semibold">
             {doc.participants.contractor.organization || "____________________"}
           </span>
-          , и составили настоящий акт о нижеследующем:
+          {t.a4.introClosing}
         </p>
       </div>
 
@@ -113,12 +108,10 @@ export function A4DocumentPreview({
           <p className="font-bold">{template.sectionTitles.workDescription}:</p>
           <div className="mt-1 pl-2 border-l-2 border-black/25 space-y-1">
             <p className="font-bold">
-              {doc.workName ||
-                "[Укажите наименование выполненных работ в левой панели]"}
+              {doc.workName || t.a4.workNameEmptyHint}
             </p>
             <p className="whitespace-pre-line text-justify">
-              {doc.workDescription ||
-                "Описание предъявленных к освидетельствованию работ будет автоматически заполнено после нажатия «Заполнить с помощью AI (по нормам РК)»."}
+              {doc.workDescription || t.a4.workDescEmptyHint}
             </p>
           </div>
         </div>
@@ -127,8 +120,7 @@ export function A4DocumentPreview({
         <div>
           <p className="font-bold">{template.sectionTitles.materials}:</p>
           <p className="mt-1 pl-2 border-l-2 border-black/25 whitespace-pre-line text-justify">
-            {doc.materials ||
-              "Перечень примененных материалов, конструкций и изделий с указанием паспортов качества и сертификатов СТ РК / ГОСТ."}
+            {doc.materials || t.a4.materialsEmptyHint}
           </p>
         </div>
 
@@ -138,23 +130,22 @@ export function A4DocumentPreview({
             {template.sectionTitles.normativeCompliance}:
           </p>
           <p className="mt-1 pl-2 border-l-2 border-black/25 whitespace-pre-line text-justify">
-            {doc.normativeCompliance ||
-              "Ссылки на проектную документацию и действующие нормативы РК (СН РК, СП РК, СТ РК, ГОСТ)."}
+            {doc.normativeCompliance || t.a4.normativeEmptyHint}
           </p>
         </div>
 
         {/* Dates Row */}
         <div className="grid grid-cols-2 gap-4 pt-0.5 text-[9.5pt]">
           <div>
-            <span className="font-bold">Дата начала работ: </span>
+            <span className="font-bold">{t.a4.workStartLabel} </span>
             <span className="underline underline-offset-2">
-              {formatRuDate(doc.workStartDate)}
+              {formatLocalizedDate(doc.workStartDate, language)}
             </span>
           </div>
           <div>
-            <span className="font-bold">Дата окончания работ: </span>
+            <span className="font-bold">{t.a4.workEndLabel} </span>
             <span className="underline underline-offset-2">
-              {formatRuDate(doc.workEndDate)}
+              {formatLocalizedDate(doc.workEndDate, language)}
             </span>
           </div>
         </div>
@@ -173,16 +164,16 @@ export function A4DocumentPreview({
         <div className="text-[9.2pt] space-y-1 pt-1">
           {doc.attachments.trim() && (
             <div>
-              <span className="font-bold">Приложения к акту: </span>
+              <span className="font-bold">{t.a4.attachmentsLabel} </span>
               <div className="whitespace-pre-line pl-2 mt-0.5">
                 {doc.attachments}
               </div>
             </div>
           )}
           <p>
-            Настоящий акт составлен в{" "}
+            {t.a4.copiesTextBefore}{" "}
             <span className="font-bold">{doc.copiesCount || 4}</span>{" "}
-            экземплярах, имеющих одинаковую юридическую силу.
+            {t.a4.copiesTextAfter}
           </p>
         </div>
       </div>
@@ -190,21 +181,22 @@ export function A4DocumentPreview({
       {/* Signatures Table */}
       <div className="mt-5 pt-3 border-t border-black/60">
         <p className="font-bold text-[9.8pt] mb-2.5 uppercase tracking-wide">
-          Подписи представителей комиссии:
+          {t.a4.signaturesTitle}
         </p>
 
         <div className="grid grid-cols-1 gap-2.5">
           {PARTICIPANT_ORDER.map((role) => {
             const p = doc.participants[role];
+            const roleLabel = t.roles[role] || p.roleLabel;
             return (
               <div
                 key={role}
                 className="grid grid-cols-[155px_1fr_140px] items-center gap-3 py-1.5 border-b border-black/20 last:border-b-0"
               >
                 <div className="text-[8.8pt] leading-tight">
-                  <div className="font-bold">{p.roleLabel}</div>
+                  <div className="font-bold">{roleLabel}</div>
                   <div className="text-slate-700 text-[8pt] mt-0.5">
-                    {p.position || "Должность"}
+                    {p.position || t.a4.positionFallback}
                   </div>
                 </div>
 
@@ -215,12 +207,12 @@ export function A4DocumentPreview({
                       // eslint-disable-next-line @next/next/no-img-element
                       <img
                         src={p.signatureDataUrl}
-                        alt={`Подпись: ${p.roleLabel}`}
+                        alt={`${t.a4.signatureAltPrefix} ${roleLabel}`}
                         className="max-h-[38px] max-w-[120px] object-contain"
                       />
                     ) : (
                       <span className="text-[7.5pt] text-slate-400 italic">
-                        подпись
+                        {t.a4.signaturePlaceholder}
                       </span>
                     )}
                   </div>
@@ -228,7 +220,7 @@ export function A4DocumentPreview({
                   {p.edsSigned && (
                     <div className="border-[1.5px] border-navy-800 rounded px-1.5 py-0.5 text-[6.8pt] leading-tight text-navy-900 font-sans bg-navy-50/40 shrink-0">
                       <div className="font-bold uppercase tracking-tight">
-                        ПОДПИСАНО ЭЦП (НУЦ РК)
+                        {t.a4.edsStampTitle}
                       </div>
                       <div className="text-[6.2pt] text-navy-700">
                         {p.edsCertificateId}
@@ -241,7 +233,9 @@ export function A4DocumentPreview({
                 </div>
 
                 <div className="text-right text-[8.8pt] leading-tight">
-                  <div className="font-semibold">{p.fullName || "Ф.И.О."}</div>
+                  <div className="font-semibold">
+                    {p.fullName || t.a4.fullNameFallback}
+                  </div>
                   <div className="text-[7.5pt] text-slate-600 truncate">
                     {p.organization}
                   </div>
@@ -254,9 +248,9 @@ export function A4DocumentPreview({
 
       {/* Document Footer ID */}
       <div className="mt-5 pt-2 border-t border-black/20 flex justify-between text-[7.5pt] text-slate-500 font-sans">
-        <span>Сформировано в системе ЭДО aBRIGADA (Республика Казахстан)</span>
+        <span>{t.a4.footerSystem}</span>
         <span>
-          ID документа: {doc.id} • {doc.number}
+          {t.a4.footerDocId} {doc.id} • {doc.number}
         </span>
       </div>
     </div>

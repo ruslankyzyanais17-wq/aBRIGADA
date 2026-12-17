@@ -17,7 +17,11 @@ import {
   X,
 } from "lucide-react";
 import { DocumentTemplateId, Folder } from "@/types/document";
-import { TEMPLATE_LIST } from "@/data/templates";
+import { useLanguage } from "@/lib/i18n/LanguageContext";
+import {
+  getLocalizedFolderName,
+  getLocalizedTemplates,
+} from "@/lib/i18n/translations";
 
 /* ============================================================================
  * Shared Modal Wrapper
@@ -38,6 +42,8 @@ function ModalBackdrop({
   children: React.ReactNode;
   maxWidthClass?: string;
 }) {
+  const { t } = useLanguage();
+
   useEffect(() => {
     const handleKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") onClose();
@@ -71,7 +77,7 @@ function ModalBackdrop({
             type="button"
             onClick={onClose}
             className="p-1.5 rounded-lg text-graphite-400 hover:text-graphite-700 hover:bg-graphite-100 transition-colors"
-            aria-label="Закрыть окно"
+            aria-label={t.modals.closeWindowAria}
           >
             <X className="w-4 h-4" />
           </button>
@@ -107,6 +113,8 @@ export function FolderFormModal({
   onClose,
   onSubmit,
 }: FolderFormModalProps) {
+  const { language, t } = useLanguage();
+  const templates = getLocalizedTemplates(language);
   const [name, setName] = useState(initialName);
   const [templateType, setTemplateType] = useState<string>(
     initialTemplateType ?? ""
@@ -125,17 +133,17 @@ export function FolderFormModal({
     <ModalBackdrop
       title={
         mode === "rename"
-          ? "Переименовать папку"
+          ? t.modals.renameFolderTitle
           : parentFolderName
-          ? "Создать подпапку"
-          : "Создать новую папку"
+          ? t.modals.createSubfolderTitle
+          : t.modals.createFolderTitle
       }
       subtitle={
         mode === "create"
           ? parentFolderName
-            ? `Внутри папки «${parentFolderName}»`
-            : "Будет создана в корне хранилища"
-          : "Укажите новое название папки"
+            ? t.modals.insideFolderSubtitle(parentFolderName)
+            : t.modals.rootFolderSubtitle
+          : t.modals.renameFolderSubtitle
       }
       icon={
         mode === "rename" ? (
@@ -149,14 +157,14 @@ export function FolderFormModal({
       <form onSubmit={handleSubmit} className="space-y-4">
         <div>
           <label className="block text-xs font-semibold text-graphite-700 mb-1.5">
-            Название папки
+            {t.modals.folderNameLabel}
           </label>
           <input
             type="text"
             autoFocus
             value={name}
             onChange={(e) => setName(e.target.value)}
-            placeholder="Например: Объект ЖК Астана — Блок А"
+            placeholder={t.modals.folderNamePlaceholder}
             className="w-full px-3.5 py-2 text-sm rounded-lg border border-graphite-300 focus:outline-none focus:ring-2 focus:ring-navy-800/20 focus:border-navy-800"
           />
         </div>
@@ -164,23 +172,22 @@ export function FolderFormModal({
         {mode === "create" && (
           <div>
             <label className="block text-xs font-semibold text-graphite-700 mb-1.5">
-              Рекомендуемый шаблон РК (необязательно)
+              {t.modals.recommendedTemplateLabel}
             </label>
             <select
               value={templateType}
               onChange={(e) => setTemplateType(e.target.value)}
               className="w-full px-3 py-2 text-sm rounded-lg border border-graphite-300 bg-white focus:outline-none focus:ring-2 focus:ring-navy-800/20 focus:border-navy-800"
             >
-              <option value="">Без привязки (любой шаблон)</option>
-              {TEMPLATE_LIST.map((tpl) => (
+              <option value="">{t.modals.noTemplateBinding}</option>
+              {templates.map((tpl) => (
                 <option key={tpl.id} value={tpl.id}>
                   {tpl.shortTitle} — {tpl.title}
                 </option>
               ))}
             </select>
             <p className="text-[11px] text-graphite-500 mt-1">
-              При добавлении документа в эту папку выбранный шаблон будет
-              подсвечен как рекомендуемый.
+              {t.modals.recommendedTemplateHint}
             </p>
           </div>
         )}
@@ -191,14 +198,14 @@ export function FolderFormModal({
             onClick={onClose}
             className="px-3.5 py-2 rounded-lg border border-graphite-300 text-xs font-semibold text-graphite-700 hover:bg-graphite-50"
           >
-            Отмена
+            {t.modals.cancel}
           </button>
           <button
             type="submit"
             disabled={!name.trim()}
             className="px-4 py-2 rounded-lg bg-navy-900 text-white text-xs font-semibold hover:bg-navy-800 disabled:opacity-50"
           >
-            {mode === "rename" ? "Сохранить" : "Создать папку"}
+            {mode === "rename" ? t.modals.save : t.modals.createFolderSubmit}
           </button>
         </div>
       </form>
@@ -223,6 +230,7 @@ export function RenameDocumentModal({
   onClose,
   onSubmit,
 }: RenameDocumentModalProps) {
+  const { t } = useLanguage();
   const [name, setName] = useState(initialName);
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -233,22 +241,22 @@ export function RenameDocumentModal({
 
   return (
     <ModalBackdrop
-      title="Переименовать документ"
-      subtitle={`Регистрационный номер: ${docNumber}`}
+      title={t.modals.renameDocTitle}
+      subtitle={t.modals.regNumberSubtitle(docNumber)}
       icon={<Pencil className="w-4 h-4" />}
       onClose={onClose}
     >
       <form onSubmit={handleSubmit} className="space-y-4">
         <div>
           <label className="block text-xs font-semibold text-graphite-700 mb-1.5">
-            Название файла в хранилище
+            {t.modals.fileNameLabel}
           </label>
           <input
             type="text"
             autoFocus
             value={name}
             onChange={(e) => setName(e.target.value)}
-            placeholder="Введите название документа"
+            placeholder={t.modals.fileNamePlaceholder}
             className="w-full px-3.5 py-2 text-sm rounded-lg border border-graphite-300 focus:outline-none focus:ring-2 focus:ring-navy-800/20 focus:border-navy-800"
           />
         </div>
@@ -259,14 +267,14 @@ export function RenameDocumentModal({
             onClick={onClose}
             className="px-3.5 py-2 rounded-lg border border-graphite-300 text-xs font-semibold text-graphite-700 hover:bg-graphite-50"
           >
-            Отмена
+            {t.modals.cancel}
           </button>
           <button
             type="submit"
             disabled={!name.trim()}
             className="px-4 py-2 rounded-lg bg-navy-900 text-white text-xs font-semibold hover:bg-navy-800 disabled:opacity-50"
           >
-            Сохранить название
+            {t.modals.saveNameSubmit}
           </button>
         </div>
       </form>
@@ -293,6 +301,7 @@ export function MoveDocumentModal({
   onClose,
   onMove,
 }: MoveDocumentModalProps) {
+  const { language, t } = useLanguage();
   const [selectedTarget, setSelectedTarget] = useState<string | null>(
     currentFolderId
   );
@@ -305,6 +314,7 @@ export function MoveDocumentModal({
     return items.map((folder) => {
       const isSelected = selectedTarget === folder.id;
       const isCurrent = currentFolderId === folder.id;
+      const displayName = getLocalizedFolderName(folder, language);
       return (
         <React.Fragment key={folder.id}>
           <button
@@ -323,7 +333,7 @@ export function MoveDocumentModal({
                   isSelected ? "text-sky-300" : "text-navy-700"
                 }`}
               />
-              <span className="truncate">{folder.name}</span>
+              <span className="truncate">{displayName}</span>
             </div>
             {isCurrent && (
               <span
@@ -333,7 +343,7 @@ export function MoveDocumentModal({
                     : "bg-graphite-100 text-graphite-500"
                 }`}
               >
-                текущая
+                {t.modals.currentBadge}
               </span>
             )}
           </button>
@@ -345,8 +355,8 @@ export function MoveDocumentModal({
 
   return (
     <ModalBackdrop
-      title="Переместить документ"
-      subtitle={`Файл: «${documentName}»`}
+      title={t.modals.moveDocTitle}
+      subtitle={t.modals.fileSubtitle(documentName)}
       icon={<FolderInput className="w-4 h-4" />}
       onClose={onClose}
     >
@@ -361,7 +371,7 @@ export function MoveDocumentModal({
             onClick={onClose}
             className="px-3.5 py-2 rounded-lg border border-graphite-300 text-xs font-semibold text-graphite-700 hover:bg-graphite-50"
           >
-            Отмена
+            {t.modals.cancel}
           </button>
           <button
             type="button"
@@ -371,7 +381,7 @@ export function MoveDocumentModal({
             }}
             className="px-4 py-2 rounded-lg bg-navy-900 text-white text-xs font-semibold hover:bg-navy-800 disabled:opacity-50"
           >
-            Переместить сюда
+            {t.modals.moveHereSubmit}
           </button>
         </div>
       </div>
@@ -400,13 +410,18 @@ export function DeleteConfirmModal({
   onClose,
   onConfirm,
 }: DeleteConfirmModalProps) {
+  const { t } = useLanguage();
   const hasNested =
     entityType === "folder" &&
     (nestedSubfoldersCount > 0 || nestedDocsCount > 0);
 
   return (
     <ModalBackdrop
-      title={entityType === "folder" ? "Удалить папку?" : "Удалить документ?"}
+      title={
+        entityType === "folder"
+          ? t.modals.deleteFolderTitle
+          : t.modals.deleteDocTitle
+      }
       subtitle={`«${name}»`}
       icon={<Trash2 className="w-4 h-4 text-red-600" />}
       onClose={onClose}
@@ -416,21 +431,20 @@ export function DeleteConfirmModal({
           <div className="rounded-xl bg-red-50 border border-red-200 p-3.5 flex items-start gap-2.5 text-xs text-red-800">
             <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-red-600" />
             <div className="space-y-1">
-              <p className="font-bold">Внимание: папка не пуста!</p>
+              <p className="font-bold">{t.modals.warningNotEmpty}</p>
               <p>
-                Внутри находятся{" "}
-                <strong>{nestedSubfoldersCount} подпапок</strong> и{" "}
-                <strong>{nestedDocsCount} документов</strong>. При удалении
-                папки все вложенные подпапки и документы будут удалены
-                безвозвратно.
+                {t.modals.warningNestedBody(
+                  nestedSubfoldersCount,
+                  nestedDocsCount
+                )}
               </p>
             </div>
           </div>
         ) : (
           <p className="text-xs text-graphite-600 leading-relaxed">
             {entityType === "folder"
-              ? "Вы действительно хотите удалить эту папку? Это действие нельзя отменить."
-              : "Вы действительно хотите удалить этот документ из хранилища? Это действие нельзя отменить."}
+              ? t.modals.confirmDeleteFolder
+              : t.modals.confirmDeleteDoc}
           </p>
         )}
 
@@ -440,14 +454,14 @@ export function DeleteConfirmModal({
             onClick={onClose}
             className="px-3.5 py-2 rounded-lg border border-graphite-300 text-xs font-semibold text-graphite-700 hover:bg-graphite-50"
           >
-            Отмена
+            {t.modals.cancel}
           </button>
           <button
             type="button"
             onClick={onConfirm}
             className="px-4 py-2 rounded-lg bg-red-600 text-white text-xs font-semibold hover:bg-red-700"
           >
-            Удалить навсегда
+            {t.modals.deleteForever}
           </button>
         </div>
       </div>
@@ -482,8 +496,10 @@ export function TemplatePickerModal({
   onClose,
   onSelectTemplate,
 }: TemplatePickerModalProps) {
-  // Put recommended template first for effortless one-click selection
-  const orderedTemplates = [...TEMPLATE_LIST].sort((a, b) => {
+  const { language, t } = useLanguage();
+  const templates = getLocalizedTemplates(language);
+
+  const orderedTemplates = [...templates].sort((a, b) => {
     if (a.id === recommendedTemplate) return -1;
     if (b.id === recommendedTemplate) return 1;
     return 0;
@@ -491,11 +507,11 @@ export function TemplatePickerModal({
 
   return (
     <ModalBackdrop
-      title="Выберите шаблон документа (Стандарты РК)"
+      title={t.modals.pickTemplateTitle}
       subtitle={
         currentFolderName
-          ? `Новый файл будет сохранен в папку «${currentFolderName}»`
-          : "Документ будет автоматически распределен в базовую папку по типу акта"
+          ? t.modals.pickTemplateInFolderSubtitle(currentFolderName)
+          : t.modals.pickTemplateAutoSubtitle
       }
       icon={<Sparkles className="w-4 h-4" />}
       onClose={onClose}
@@ -535,7 +551,7 @@ export function TemplatePickerModal({
                     {isRecommended && (
                       <span className="inline-flex items-center gap-1 text-[10.5px] font-semibold px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200">
                         <Sparkles className="w-3 h-3" />
-                        Рекомендуемый для этой папки
+                        {t.modals.recommendedForFolder}
                       </span>
                     )}
                   </div>
@@ -549,7 +565,7 @@ export function TemplatePickerModal({
               </div>
 
               <div className="inline-flex items-center gap-1 text-xs font-semibold text-navy-800 group-hover:translate-x-0.5 transition-transform shrink-0">
-                <span className="hidden sm:inline">Создать</span>
+                <span className="hidden sm:inline">{t.modals.createAction}</span>
                 <ArrowRight className="w-4 h-4" />
               </div>
             </button>
