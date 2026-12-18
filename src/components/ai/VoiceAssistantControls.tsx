@@ -12,8 +12,9 @@ import {
 } from "lucide-react";
 import { AppLanguage } from "@/types/document";
 import {
+  WhisperModelProfile,
   preloadLocalWhisper,
-  subscribeWhisperProgress,
+  subscribeWhisperState,
   transcribeWithLocalWhisper,
 } from "@/lib/localWhisper";
 
@@ -64,7 +65,8 @@ declare global {
 
 export type VoicePhase = "idle" | "listening" | "recording" | "transcribing";
 
-const PREFER_LOCAL_RECORDER_KEY = "abrigada_voice_prefer_local_v1";
+const PREFER_LOCAL_RECORDER_KEY = "abrigada_voice_prefer_local_v2";
+const WHISPER_PROFILE_KEY = "abrigada_whisper_profile_v1";
 
 const SPEECH_LOCALE: Record<AppLanguage, string> = {
   ru: "ru-RU",
@@ -83,6 +85,8 @@ const VOICE_COPY: Record<
     loadingModelPrefix: string;
     stopBtn: string;
     sendNowBtn: string;
+    profileSmall: string;
+    profileTurbo: string;
     unsupported: string;
     micDenied: string;
     noMic: string;
@@ -96,11 +100,13 @@ const VOICE_COPY: Record<
     startMic: "Голосовой ввод (надиктуйте промпт)",
     stopMic: "Остановить запись голоса",
     listening: "Слушаю... Говорите в микрофон",
-    recording: "Запись голоса... Говорите, затем нажмите «Стоп» или «Отправить»",
-    transcribing: "Распознаю речь (Whisper AI)...",
-    loadingModelPrefix: "Загрузка офлайн-модели речи",
+    recording: "Запись голоса... Говорите чётко, затем «Стоп» или «Отправить»",
+    transcribing: "Распознаю речь...",
+    loadingModelPrefix: "Загрузка нейросети речи",
     stopBtn: "Стоп",
     sendNowBtn: "Отправить",
+    profileSmall: "Small 244M",
+    profileTurbo: "Large v3 Turbo",
     unsupported:
       "Ваш браузер не поддерживает доступ к микрофону. Откройте сайт по HTTPS в современном браузере.",
     micDenied:
@@ -108,7 +114,7 @@ const VOICE_COPY: Record<
     noMic:
       "Микрофон не обнаружен или занят другой программой. Проверьте подключение микрофона в настройках системы.",
     emptySpeech:
-      "Речь не распознана (слишком тихо или пустая запись). Попробуйте сказать ближе к микрофону.",
+      "Речь не распознана (слишком тихо или пустая запись). Попробуйте говорить чуть громче и ближе к микрофону.",
     transcribeFailed:
       "Не удалось распознать аудиозапись. Повторите попытку.",
     ttsOn: "Озвучка ответов ИИ включена (нажмите чтобы выключить)",
@@ -118,11 +124,13 @@ const VOICE_COPY: Record<
     startMic: "Дауыспен енгізу (промптты айтыңыз)",
     stopMic: "Дауыс жазуды тоқтату",
     listening: "Тыңдап тұрмын... Микрофонға айтыңыз",
-    recording: "Дауыс жазылуда... Айтып болып «Тоқтату» немесе «Жіберу» басыңыз",
-    transcribing: "Дауыс танылуда (Whisper AI)...",
-    loadingModelPrefix: "Офлайн сөйлеу моделін жүктеу",
+    recording: "Дауыс жазылуда... Анық айтып «Тоқтату» немесе «Жіберу» басыңыз",
+    transcribing: "Дауыс танылуда...",
+    loadingModelPrefix: "Сөйлеу нейрожелісін жүктеу",
     stopBtn: "Тоқтату",
     sendNowBtn: "Жіберу",
+    profileSmall: "Small 244M",
+    profileTurbo: "Large v3 Turbo",
     unsupported:
       "Браузеріңіз микрофонды қолдамайды. Сайтты HTTPS арқылы заманауи браузерде ашыңыз.",
     micDenied:
@@ -130,7 +138,7 @@ const VOICE_COPY: Record<
     noMic:
       "Микрофон табылмады немесе басқа бағдарлама пайдаланып жатыр. Жүйе баптауларын тексеріңіз.",
     emptySpeech:
-      "Дауыс естілмеді. Микрофонға жақынырақ айтып, қайта көріңіз.",
+      "Дауыс естілмеді. Микрофонға жақынырақ әрі анығырақ айтып көріңіз.",
     transcribeFailed: "Аудиожазбаны тану сәтсіз аяқталды. Қайта көріңіз.",
     ttsOn: "AI жауаптарын дауыстап оқу қосулы",
     ttsOff: "AI жауаптарын дауыстап оқуды қосу",
@@ -139,11 +147,13 @@ const VOICE_COPY: Record<
     startMic: "Voice input (speak your prompt)",
     stopMic: "Stop voice recording",
     listening: "Listening... Speak into your microphone",
-    recording: "Recording voice... Speak, then click Stop or Send",
-    transcribing: "Transcribing speech (Whisper AI)...",
-    loadingModelPrefix: "Loading offline speech model",
+    recording: "Recording voice... Speak clearly, then click Stop or Send",
+    transcribing: "Transcribing speech...",
+    loadingModelPrefix: "Loading speech AI model",
     stopBtn: "Stop",
     sendNowBtn: "Send",
+    profileSmall: "Small 244M",
+    profileTurbo: "Large v3 Turbo",
     unsupported:
       "Your browser does not support microphone capture. Please open the app over HTTPS in a modern browser.",
     micDenied:
@@ -152,7 +162,8 @@ const VOICE_COPY: Record<
       "No microphone detected or it is busy in another app. Check your system audio settings.",
     emptySpeech:
       "No speech detected (recording too quiet or empty). Please speak closer to the microphone.",
-    transcribeFailed: "Failed to transcribe the audio recording. Please try again.",
+    transcribeFailed:
+      "Failed to transcribe the audio recording. Please try again.",
     ttsOn: "AI voice readout ON (click to mute)",
     ttsOff: "Enable AI voice readout",
   },
@@ -186,6 +197,17 @@ function setPreferLocalRecorder(): void {
     window.sessionStorage.setItem(PREFER_LOCAL_RECORDER_KEY, "1");
   } catch {
     // Ignore storage errors
+  }
+}
+
+function loadSavedWhisperProfile(): WhisperModelProfile {
+  if (typeof window === "undefined") return "small";
+  try {
+    return window.localStorage.getItem(WHISPER_PROFILE_KEY) === "turbo"
+      ? "turbo"
+      : "small";
+  } catch {
+    return "small";
   }
 }
 
@@ -229,7 +251,11 @@ export function useVoiceAssistant({
   const [error, setError] = useState<string | null>(null);
   const [elapsedSec, setElapsedSec] = useState(0);
   const [modelProgress, setModelProgress] = useState<number | null>(null);
+  const [engineLabel, setEngineLabel] = useState<string>("Whisper Small (244M)");
   const [audioLevel, setAudioLevel] = useState(0);
+  const [whisperProfile, setWhisperProfileState] =
+    useState<WhisperModelProfile>("small");
+  const [usingCloudStt, setUsingCloudStt] = useState(false);
 
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
@@ -252,7 +278,8 @@ export function useVoiceAssistant({
   const gotSpeechInSessionRef = useRef(false);
   const fastEndCountRef = useRef(0);
   const fallbackLangRef = useRef<string | null>(null);
-  const serverWhisperAvailableRef = useRef(false);
+  const serverCloudSttRef = useRef(false);
+  const whisperProfileRef = useRef<WhisperModelProfile>("small");
   const autoSendPendingRef = useRef(false);
 
   const languageRef = useRef(language);
@@ -266,16 +293,43 @@ export function useVoiceAssistant({
   onAutoSendRef.current = onAutoSend;
 
   useEffect(() => {
-    return subscribeWhisperProgress(setModelProgress);
+    const saved = loadSavedWhisperProfile();
+    whisperProfileRef.current = saved;
+    setWhisperProfileState(saved);
+  }, []);
+
+  const setWhisperProfile = useCallback((next: WhisperModelProfile) => {
+    whisperProfileRef.current = next;
+    setWhisperProfileState(next);
+    setEngineLabel(
+      next === "turbo" ? "Whisper Large v3 Turbo" : "Whisper Small (244M)"
+    );
+    try {
+      window.localStorage.setItem(WHISPER_PROFILE_KEY, next);
+    } catch {
+      // Ignore storage errors
+    }
+    preloadLocalWhisper(next);
+  }, []);
+
+  useEffect(() => {
+    return subscribeWhisperState((state) => {
+      setModelProgress(state.progress);
+      if (state.modelLabel && !serverCloudSttRef.current) {
+        setEngineLabel(state.modelLabel);
+      }
+    });
   }, []);
 
   useEffect(() => {
     let active = true;
     fetch("/api/transcribe")
       .then((res) => (res.ok ? res.json() : null))
-      .then((data: { available?: boolean } | null) => {
+      .then((data: { available?: boolean; label?: string } | null) => {
         if (active && data?.available) {
-          serverWhisperAvailableRef.current = true;
+          serverCloudSttRef.current = true;
+          setUsingCloudStt(true);
+          if (data.label) setEngineLabel(data.label);
         }
       })
       .catch(() => {
@@ -376,13 +430,22 @@ export function useVoiceAssistant({
       return;
     }
 
-    // Preload offline Whisper model in the background while user is speaking!
-    if (!serverWhisperAvailableRef.current) {
-      preloadLocalWhisper();
+    // Start downloading / warming up local Whisper Small/Turbo while user speaks
+    if (!serverCloudSttRef.current) {
+      preloadLocalWhisper(whisperProfileRef.current);
     }
 
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      // Studio speech capture constraints: echo cancel + noise suppression + auto gain
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+          channelCount: 1,
+          sampleRate: 16000,
+        },
+      });
       mediaStreamRef.current = stream;
       recordedChunksRef.current = [];
       startAudioMeter(stream);
@@ -396,7 +459,7 @@ export function useVoiceAssistant({
         : "";
 
       const recorder = mimeType
-        ? new MediaRecorder(stream, { mimeType })
+        ? new MediaRecorder(stream, { mimeType, audioBitsPerSecond: 128000 })
         : new MediaRecorder(stream);
 
       recorder.ondataavailable = (ev) => {
@@ -425,7 +488,7 @@ export function useVoiceAssistant({
         try {
           let recognized = "";
 
-          if (serverWhisperAvailableRef.current) {
+          if (serverCloudSttRef.current) {
             const fd = new FormData();
             fd.append("audio", blob, "voice.webm");
             fd.append("language", languageRef.current);
@@ -445,9 +508,13 @@ export function useVoiceAssistant({
             }
             recognized = (data.text || "").trim();
           } else {
-            // 100% in-browser offline Whisper AI (WebAssembly Web Worker)
+            // High-accuracy in-browser Whisper Small (244M) / Large v3 Turbo (809M)
             recognized = (
-              await transcribeWithLocalWhisper(blob, languageRef.current)
+              await transcribeWithLocalWhisper(
+                blob,
+                languageRef.current,
+                whisperProfileRef.current
+              )
             ).trim();
           }
 
@@ -492,9 +559,8 @@ export function useVoiceAssistant({
   }, [clearTimers, releaseMediaStream, startAudioMeter, startElapsedClock]);
 
   const launchRecognitionSession = useCallback(() => {
-    // If this browser already hit a SpeechRecognition network error earlier,
-    // skip straight to universal MediaRecorder + Whisper without delay!
-    if (getPreferLocalRecorder()) {
+    // Prefer cloud STT (Groq Large v3 / Deepgram / OpenAI) immediately when available
+    if (serverCloudSttRef.current || getPreferLocalRecorder()) {
       void startUniversalRecorder();
       return;
     }
@@ -596,8 +662,6 @@ export function useVoiceAssistant({
           return;
         }
 
-        // For "network", "service-not-allowed", or any browser Speech API block:
-        // Seamlessly switch to Universal MediaRecorder + Offline Whisper AI!
         sessionIdRef.current += 1;
         setPreferLocalRecorder();
         try {
@@ -630,7 +694,6 @@ export function useVoiceAssistant({
         if (sessionDurationMs < 700 && !gotSpeechInSessionRef.current) {
           fastEndCountRef.current += 1;
           if (fastEndCountRef.current >= 2) {
-            // Browser immediately terminated SpeechRecognition — switch to Local Whisper!
             sessionIdRef.current += 1;
             setPreferLocalRecorder();
             recognitionRef.current = null;
@@ -726,7 +789,9 @@ export function useVoiceAssistant({
     fallbackLangRef.current = null;
     autoSendPendingRef.current = false;
 
-    setPhase(getPreferLocalRecorder() ? "recording" : "listening");
+    const immediateRecorder =
+      serverCloudSttRef.current || getPreferLocalRecorder();
+    setPhase(immediateRecorder ? "recording" : "listening");
     startElapsedClock();
     launchRecognitionSession();
   }, [launchRecognitionSession, startElapsedClock]);
@@ -770,7 +835,11 @@ export function useVoiceAssistant({
     isTranscribing: phase === "transcribing",
     elapsedSec,
     modelProgress,
+    engineLabel,
     audioLevel,
+    whisperProfile,
+    usingCloudStt,
+    setWhisperProfile,
     error,
     clearError: () => setError(null),
     start,
@@ -827,7 +896,11 @@ interface VoiceStatusBarProps {
   phase: VoicePhase;
   elapsedSec: number;
   modelProgress?: number | null;
+  engineLabel?: string;
   audioLevel?: number;
+  whisperProfile?: WhisperModelProfile;
+  usingCloudStt?: boolean;
+  onChangeWhisperProfile?: (profile: WhisperModelProfile) => void;
   error: string | null;
   canSend: boolean;
   onStop: () => void;
@@ -840,7 +913,11 @@ export function VoiceStatusBar({
   phase,
   elapsedSec,
   modelProgress = null,
+  engineLabel,
   audioLevel = 0,
+  whisperProfile = "small",
+  usingCloudStt = false,
+  onChangeWhisperProfile,
   error,
   canSend,
   onStop,
@@ -911,6 +988,40 @@ export function VoiceStatusBar({
           </div>
         </div>
 
+        {phase === "recording" && (
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-red-700/90">
+            <span className="font-medium truncate">
+              {engineLabel || "Whisper Small (244M)"}
+            </span>
+            {!usingCloudStt && onChangeWhisperProfile && (
+              <div className="inline-flex items-center gap-1 bg-white/80 rounded p-0.5 border border-red-200">
+                <button
+                  type="button"
+                  onClick={() => onChangeWhisperProfile("small")}
+                  className={`px-1.5 py-0.5 rounded font-semibold transition-colors ${
+                    whisperProfile === "small"
+                      ? "bg-navy-900 text-white"
+                      : "text-graphite-600 hover:text-navy-900"
+                  }`}
+                >
+                  {copy.profileSmall}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onChangeWhisperProfile("turbo")}
+                  className={`px-1.5 py-0.5 rounded font-semibold transition-colors ${
+                    whisperProfile === "turbo"
+                      ? "bg-navy-900 text-white"
+                      : "text-graphite-600 hover:text-navy-900"
+                  }`}
+                >
+                  {copy.profileTurbo}
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+
         {modelProgress !== null && (
           <div className="flex items-center gap-2 text-[10.5px] text-red-700">
             <span className="shrink-0">
@@ -931,13 +1042,20 @@ export function VoiceStatusBar({
   if (phase === "transcribing") {
     return (
       <div className="px-3 py-2 rounded-lg bg-navy-50 border border-navy-200 space-y-1.5 text-[11px] font-semibold text-navy-900">
-        <div className="flex items-center gap-2">
-          <Loader2 className="w-3.5 h-3.5 animate-spin text-navy-700 shrink-0" />
-          <span>
-            {modelProgress !== null
-              ? `${copy.loadingModelPrefix} (${modelProgress}%)...`
-              : copy.transcribing}
-          </span>
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Loader2 className="w-3.5 h-3.5 animate-spin text-navy-700 shrink-0" />
+            <span>
+              {modelProgress !== null
+                ? `${copy.loadingModelPrefix} (${modelProgress}%)...`
+                : copy.transcribing}
+            </span>
+          </div>
+          {engineLabel && (
+            <span className="text-[10px] font-medium text-navy-700">
+              {engineLabel}
+            </span>
+          )}
         </div>
         {modelProgress !== null && (
           <div className="w-full h-1.5 rounded-full bg-navy-200 overflow-hidden">

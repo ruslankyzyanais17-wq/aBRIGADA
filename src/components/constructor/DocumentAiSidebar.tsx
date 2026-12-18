@@ -400,7 +400,11 @@ export function DocumentAiSidebar({
           phase={voice.phase}
           elapsedSec={voice.elapsedSec}
           modelProgress={voice.modelProgress}
+          engineLabel={voice.engineLabel}
           audioLevel={voice.audioLevel}
+          whisperProfile={voice.whisperProfile}
+          usingCloudStt={voice.usingCloudStt}
+          onChangeWhisperProfile={voice.setWhisperProfile}
           error={voice.error}
           canSend={Boolean(promptInput.trim())}
           onStop={() => voice.stop(false)}

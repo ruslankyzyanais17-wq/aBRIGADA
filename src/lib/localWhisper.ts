@@ -2,6 +2,8 @@
 
 import { AppLanguage } from "@/types/document";
 
+export type WhisperModelProfile = "small" | "turbo";
+
 const WHISPER_LANGUAGE: Record<AppLanguage, string> = {
   ru: "russian",
   kz: "kazakh",
@@ -9,11 +11,24 @@ const WHISPER_LANGUAGE: Record<AppLanguage, string> = {
 };
 
 interface WorkerMessage {
-  status: "loading" | "progress" | "ready" | "transcribing" | "complete" | "error";
+  status:
+    | "loading"
+    | "progress"
+    | "ready"
+    | "transcribing"
+    | "complete"
+    | "error";
   progress?: number;
+  device?: "webgpu" | "wasm";
+  modelLabel?: string;
   requestId?: number;
   text?: string;
   error?: string;
+}
+
+export interface WhisperWorkerState {
+  progress: number | null;
+  modelLabel: string | null;
 }
 
 type PendingRequest = {
@@ -22,13 +37,15 @@ type PendingRequest = {
 };
 
 let sharedWorker: Worker | null = null;
-let modelReady = false;
+let loadedProfile: WhisperModelProfile | null = null;
+let currentState: WhisperWorkerState = { progress: null, modelLabel: null };
 let nextRequestId = 1;
 const pendingRequests = new Map<number, PendingRequest>();
-const progressListeners = new Set<(pct: number | null) => void>();
+const stateListeners = new Set<(state: WhisperWorkerState) => void>();
 
-function notifyProgress(pct: number | null) {
-  progressListeners.forEach((listener) => listener(pct));
+function emitState(patch: Partial<WhisperWorkerState>) {
+  currentState = { ...currentState, ...patch };
+  stateListeners.forEach((listener) => listener(currentState));
 }
 
 function getWorker(): Worker {
@@ -42,18 +59,26 @@ function getWorker(): Worker {
       if (!msg) return;
 
       if (msg.status === "loading" || msg.status === "progress") {
-        notifyProgress(msg.progress ?? 1);
+        emitState({
+          progress: msg.progress ?? 1,
+          ...(msg.modelLabel ? { modelLabel: msg.modelLabel } : {}),
+        });
       } else if (msg.status === "ready") {
-        modelReady = true;
-        notifyProgress(null);
-      } else if (msg.status === "complete" && typeof msg.requestId === "number") {
+        emitState({
+          progress: null,
+          ...(msg.modelLabel ? { modelLabel: msg.modelLabel } : {}),
+        });
+      } else if (
+        msg.status === "complete" &&
+        typeof msg.requestId === "number"
+      ) {
         const req = pendingRequests.get(msg.requestId);
         if (req) {
           pendingRequests.delete(msg.requestId);
           req.resolve(msg.text ?? "");
         }
       } else if (msg.status === "error") {
-        notifyProgress(null);
+        emitState({ progress: null });
         if (typeof msg.requestId === "number") {
           const req = pendingRequests.get(msg.requestId);
           if (req) {
@@ -61,7 +86,6 @@ function getWorker(): Worker {
             req.reject(new Error(msg.error || "Whisper transcription failed"));
           }
         } else {
-          // Reject any pending jobs if worker initialization failed
           pendingRequests.forEach((req) =>
             req.reject(new Error(msg.error || "Whisper worker error"))
           );
@@ -71,40 +95,101 @@ function getWorker(): Worker {
     };
 
     sharedWorker.onerror = (err) => {
-      notifyProgress(null);
+      emitState({ progress: null });
       const errorObj = new Error(err.message || "Whisper Web Worker failed");
       pendingRequests.forEach((req) => req.reject(errorObj));
       pendingRequests.clear();
       sharedWorker?.terminate();
       sharedWorker = null;
-      modelReady = false;
+      loadedProfile = null;
     };
   }
   return sharedWorker;
 }
 
-export function subscribeWhisperProgress(
-  listener: (pct: number | null) => void
+export function subscribeWhisperState(
+  listener: (state: WhisperWorkerState) => void
 ): () => void {
-  progressListeners.add(listener);
+  stateListeners.add(listener);
+  listener(currentState);
   return () => {
-    progressListeners.delete(listener);
+    stateListeners.delete(listener);
   };
 }
 
-export function preloadLocalWhisper(): void {
-  if (modelReady) return;
+export function preloadLocalWhisper(profile: WhisperModelProfile = "small"): void {
+  if (loadedProfile === profile && currentState.progress === null) return;
   try {
+    loadedProfile = profile;
     const worker = getWorker();
-    worker.postMessage({ type: "preload" });
+    worker.postMessage({ type: "preload", modelProfile: profile });
   } catch {
-    // Ignore preload failure; handled when transcribing
+    // Handled on transcribe
   }
+}
+
+/**
+ * Clean 16 kHz mono PCM pipeline:
+ * 1. 80 Hz high-pass filter to strip laptop fan / room hum
+ * 2. Exact 16,000 Hz resampling via OfflineAudioContext
+ * 3. Trim leading/trailing silence (keeping 250ms padding)
+ * 4. Peak normalization to 0.90 so quiet voices transcribe accurately
+ */
+function trimAndNormalizeSpeech(
+  samples: Float32Array,
+  sampleRate = 16000
+): Float32Array | null {
+  if (samples.length === 0) return null;
+
+  // Measure overall peak & RMS
+  let peak = 0;
+  let sumSq = 0;
+  for (let i = 0; i < samples.length; i += 1) {
+    const abs = Math.abs(samples[i]);
+    if (abs > peak) peak = abs;
+    sumSq += samples[i] * samples[i];
+  }
+  const rms = Math.sqrt(sumSq / samples.length);
+
+  // Reject pure silence so Whisper doesn't hallucinate random words
+  if (peak < 0.008 || rms < 0.0015) {
+    return null;
+  }
+
+  // Detect speech boundaries using adaptive threshold (8% of peak, min 0.01)
+  const threshold = Math.max(0.01, peak * 0.08);
+  let startIdx = 0;
+  let endIdx = samples.length - 1;
+
+  while (startIdx < samples.length && Math.abs(samples[startIdx]) < threshold) {
+    startIdx += 1;
+  }
+  while (endIdx > startIdx && Math.abs(samples[endIdx]) < threshold) {
+    endIdx -= 1;
+  }
+
+  const padSamples = Math.floor(sampleRate * 0.25);
+  const trimmedStart = Math.max(0, startIdx - padSamples);
+  const trimmedEnd = Math.min(samples.length, endIdx + padSamples);
+  const sliceLen = trimmedEnd - trimmedStart;
+
+  if (sliceLen < sampleRate * 0.15) {
+    return null;
+  }
+
+  // Normalize peak to 0.90 (capped gain at 12x to avoid amplifying pure noise floor)
+  const gain = Math.min(12, 0.9 / peak);
+  const out = new Float32Array(sliceLen);
+  for (let i = 0; i < sliceLen; i += 1) {
+    const v = samples[trimmedStart + i] * gain;
+    out[i] = Math.max(-1, Math.min(1, v));
+  }
+  return out;
 }
 
 export async function decodeAudioBlobTo16kMono(
   blob: Blob
-): Promise<Float32Array> {
+): Promise<Float32Array | null> {
   const arrayBuffer = await blob.arrayBuffer();
   const AudioCtx =
     window.AudioContext ||
@@ -125,13 +210,22 @@ export async function decodeAudioBlobTo16kMono(
       frameCount,
       targetSampleRate
     );
+
     const source = offlineCtx.createBufferSource();
     source.buffer = decoded;
-    source.connect(offlineCtx.destination);
+
+    // 80 Hz high-pass filter removes low-frequency room rumble & laptop fan noise
+    const highpass = offlineCtx.createBiquadFilter();
+    highpass.type = "highpass";
+    highpass.frequency.value = 80;
+
+    source.connect(highpass);
+    highpass.connect(offlineCtx.destination);
     source.start(0);
 
     const rendered = await offlineCtx.startRendering();
-    return new Float32Array(rendered.getChannelData(0));
+    const mono = rendered.getChannelData(0);
+    return trimAndNormalizeSpeech(mono, targetSampleRate);
   } finally {
     await decodeCtx.close().catch(() => {});
   }
@@ -139,9 +233,15 @@ export async function decodeAudioBlobTo16kMono(
 
 export async function transcribeWithLocalWhisper(
   blob: Blob,
-  language: AppLanguage
+  language: AppLanguage,
+  profile: WhisperModelProfile = "small"
 ): Promise<string> {
   const audio16k = await decodeAudioBlobTo16kMono(blob);
+  if (!audio16k) {
+    return "";
+  }
+
+  loadedProfile = profile;
   const worker = getWorker();
   const requestId = nextRequestId++;
 
@@ -153,6 +253,7 @@ export async function transcribeWithLocalWhisper(
         requestId,
         audio: audio16k,
         language: WHISPER_LANGUAGE[language],
+        modelProfile: profile,
       },
       [audio16k.buffer]
     );
