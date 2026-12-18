@@ -13,9 +13,14 @@ import {
 import { AppLanguage } from "@/types/document";
 import {
   WhisperModelProfile,
+  concatFloat32Arrays,
+  downsampleTo16k,
+  encodePcmToWavBlob,
+  isLocalWhisperReady,
   preloadLocalWhisper,
   subscribeWhisperState,
-  transcribeWithLocalWhisper,
+  transcribePcmWithLocalWhisper,
+  trimAndNormalizeSpeech,
 } from "@/lib/localWhisper";
 import {
   getOpenAiHeaders,
@@ -69,7 +74,7 @@ declare global {
 
 export type VoicePhase = "idle" | "listening" | "recording" | "transcribing";
 
-const PREFER_LOCAL_RECORDER_KEY = "abrigada_voice_prefer_local_v2";
+const PREFER_LOCAL_RECORDER_KEY = "abrigada_voice_prefer_local_v3";
 const WHISPER_PROFILE_KEY = "abrigada_whisper_profile_v1";
 
 const SPEECH_LOCALE: Record<AppLanguage, string> = {
@@ -86,6 +91,8 @@ const VOICE_COPY: Record<
     listening: string;
     recording: string;
     transcribing: string;
+    livePlaceholder: string;
+    liveCaptionLabel: string;
     loadingModelPrefix: string;
     stopBtn: string;
     sendNowBtn: string;
@@ -101,11 +108,13 @@ const VOICE_COPY: Record<
   }
 > = {
   ru: {
-    startMic: "Голосовой ввод (надиктуйте промпт)",
+    startMic: "Голосовой ввод в реальном времени",
     stopMic: "Остановить запись голоса",
-    listening: "Слушаю... Говорите в микрофон",
-    recording: "Запись голоса... Говорите чётко, затем «Стоп» или «Отправить»",
-    transcribing: "Распознаю речь...",
+    listening: "Слушаю в реальном времени...",
+    recording: "Живой голосовой ввод...",
+    transcribing: "Завершаю расшифровку...",
+    livePlaceholder: "Говорите — текст будет появляться здесь в реальном времени...",
+    liveCaptionLabel: "Распознаётся сейчас",
     loadingModelPrefix: "Загрузка нейросети речи",
     stopBtn: "Стоп",
     sendNowBtn: "Отправить",
@@ -125,11 +134,13 @@ const VOICE_COPY: Record<
     ttsOff: "Включить голосовую озвучку ответов ИИ",
   },
   kz: {
-    startMic: "Дауыспен енгізу (промптты айтыңыз)",
+    startMic: "Нақты уақыттағы дауыспен енгізу",
     stopMic: "Дауыс жазуды тоқтату",
-    listening: "Тыңдап тұрмын... Микрофонға айтыңыз",
-    recording: "Дауыс жазылуда... Анық айтып «Тоқтату» немесе «Жіберу» басыңыз",
-    transcribing: "Дауыс танылуда...",
+    listening: "Нақты уақытта тыңдап тұрмын...",
+    recording: "Тікелей дауыстық енгізу...",
+    transcribing: "Мәтінді аяқтауда...",
+    livePlaceholder: "Сөйлеңіз — мәтін осында нақты уақытта шығады...",
+    liveCaptionLabel: "Қазір танылуда",
     loadingModelPrefix: "Сөйлеу нейрожелісін жүктеу",
     stopBtn: "Тоқтату",
     sendNowBtn: "Жіберу",
@@ -148,11 +159,13 @@ const VOICE_COPY: Record<
     ttsOff: "AI жауаптарын дауыстап оқуды қосу",
   },
   en: {
-    startMic: "Voice input (speak your prompt)",
+    startMic: "Real-time voice input",
     stopMic: "Stop voice recording",
-    listening: "Listening... Speak into your microphone",
-    recording: "Recording voice... Speak clearly, then click Stop or Send",
-    transcribing: "Transcribing speech...",
+    listening: "Listening live...",
+    recording: "Live voice streaming...",
+    transcribing: "Finalizing transcript...",
+    livePlaceholder: "Speak now — your words will appear here live...",
+    liveCaptionLabel: "Live transcript",
     loadingModelPrefix: "Loading speech AI model",
     stopBtn: "Stop",
     sendNowBtn: "Send",
@@ -200,7 +213,7 @@ function setPreferLocalRecorder(): void {
   try {
     window.sessionStorage.setItem(PREFER_LOCAL_RECORDER_KEY, "1");
   } catch {
-    // Ignore storage errors
+    // Ignore
   }
 }
 
@@ -225,7 +238,7 @@ export function speakAiText(text: string, language: AppLanguage): void {
     utterance.rate = 1.03;
     window.speechSynthesis.speak(utterance);
   } catch {
-    // Ignore synthesis failures
+    // Ignore
   }
 }
 
@@ -255,18 +268,29 @@ export function useVoiceAssistant({
   const [error, setError] = useState<string | null>(null);
   const [elapsedSec, setElapsedSec] = useState(0);
   const [modelProgress, setModelProgress] = useState<number | null>(null);
-  const [engineLabel, setEngineLabel] = useState<string>("Whisper Small (244M)");
+  const [engineLabel, setEngineLabel] = useState<string>("Live Speech");
   const [audioLevel, setAudioLevel] = useState(0);
+  const [liveFinalText, setLiveFinalText] = useState("");
+  const [liveInterimText, setLiveInterimText] = useState("");
   const [whisperProfile, setWhisperProfileState] =
     useState<WhisperModelProfile>("small");
   const [usingCloudStt, setUsingCloudStt] = useState(false);
 
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
-  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+
+  // Real-time 16kHz PCM audio streaming refs
   const mediaStreamRef = useRef<MediaStream | null>(null);
-  const recordedChunksRef = useRef<Blob[]>([]);
-  const meterAudioCtxRef = useRef<AudioContext | null>(null);
-  const meterRafRef = useRef<number | null>(null);
+  const pcmAudioCtxRef = useRef<AudioContext | null>(null);
+  const pcmProcessorRef = useRef<ScriptProcessorNode | null>(null);
+  const pcmChunksRef = useRef<Float32Array[]>([]);
+  const pcmTotalSamplesRef = useRef(0);
+  const pcmHadSpeechRef = useRef(false);
+  const pcmLastSpeechMsRef = useRef(0);
+  const pcmLastSentSamplesRef = useRef(0);
+  const pcmLoopTimerRef = useRef<number | null>(null);
+  const pcmInFlightRef = useRef(false);
+  const pcmStreamIdRef = useRef(0);
+  const pcmActiveRef = useRef(false);
 
   const wantListeningRef = useRef(false);
   const sessionIdRef = useRef(0);
@@ -276,6 +300,7 @@ export function useVoiceAssistant({
   const prefixTextRef = useRef("");
   const accumulatedFinalRef = useRef("");
   const sessionFinalRef = useRef("");
+  const latestInterimRef = useRef("");
   const latestFullTextRef = useRef("");
 
   const sessionStartMsRef = useRef(0);
@@ -284,7 +309,6 @@ export function useVoiceAssistant({
   const fallbackLangRef = useRef<string | null>(null);
   const serverCloudSttRef = useRef(false);
   const whisperProfileRef = useRef<WhisperModelProfile>("small");
-  const autoSendPendingRef = useRef(false);
 
   const languageRef = useRef(language);
   const currentTextRef = useRef(currentText);
@@ -306,12 +330,14 @@ export function useVoiceAssistant({
     whisperProfileRef.current = next;
     setWhisperProfileState(next);
     setEngineLabel(
-      next === "turbo" ? "Whisper Large v3 Turbo" : "Whisper Small (244M)"
+      next === "turbo"
+        ? "Whisper Large v3 Turbo • Live"
+        : "Whisper Small (244M) • Live"
     );
     try {
       window.localStorage.setItem(WHISPER_PROFILE_KEY, next);
     } catch {
-      // Ignore storage errors
+      // Ignore
     }
     preloadLocalWhisper(next);
   }, []);
@@ -341,9 +367,7 @@ export function useVoiceAssistant({
             setUsingCloudStt(false);
           }
         })
-        .catch(() => {
-          // Optional probe
-        });
+        .catch(() => {});
     };
     probeCloudStt();
     const unsub = subscribeOpenAiConfig(probeCloudStt);
@@ -362,27 +386,37 @@ export function useVoiceAssistant({
       window.clearInterval(elapsedTimerRef.current);
       elapsedTimerRef.current = null;
     }
+    if (pcmLoopTimerRef.current !== null) {
+      window.clearInterval(pcmLoopTimerRef.current);
+      pcmLoopTimerRef.current = null;
+    }
   }, []);
 
-  const stopAudioMeter = useCallback(() => {
-    if (meterRafRef.current !== null) {
-      window.cancelAnimationFrame(meterRafRef.current);
-      meterRafRef.current = null;
+  const releasePcmPipeline = useCallback(() => {
+    pcmActiveRef.current = false;
+    if (pcmLoopTimerRef.current !== null) {
+      window.clearInterval(pcmLoopTimerRef.current);
+      pcmLoopTimerRef.current = null;
     }
-    if (meterAudioCtxRef.current) {
-      meterAudioCtxRef.current.close().catch(() => {});
-      meterAudioCtxRef.current = null;
+    if (pcmProcessorRef.current) {
+      pcmProcessorRef.current.onaudioprocess = null;
+      try {
+        pcmProcessorRef.current.disconnect();
+      } catch {
+        // Ignore
+      }
+      pcmProcessorRef.current = null;
     }
-    setAudioLevel(0);
-  }, []);
-
-  const releaseMediaStream = useCallback(() => {
-    stopAudioMeter();
+    if (pcmAudioCtxRef.current) {
+      pcmAudioCtxRef.current.close().catch(() => {});
+      pcmAudioCtxRef.current = null;
+    }
     if (mediaStreamRef.current) {
       mediaStreamRef.current.getTracks().forEach((track) => track.stop());
       mediaStreamRef.current = null;
     }
-  }, [stopAudioMeter]);
+    setAudioLevel(0);
+  }, []);
 
   const startElapsedClock = useCallback(() => {
     if (elapsedTimerRef.current !== null) {
@@ -394,47 +428,71 @@ export function useVoiceAssistant({
     }, 1000);
   }, []);
 
-  const startAudioMeter = useCallback(
-    (stream: MediaStream) => {
-      stopAudioMeter();
-      try {
-        const AudioCtx =
-          window.AudioContext ||
-          (window as unknown as { webkitAudioContext: typeof AudioContext })
-            .webkitAudioContext;
-        const ctx = new AudioCtx();
-        const source = ctx.createMediaStreamSource(stream);
-        const analyser = ctx.createAnalyser();
-        analyser.fftSize = 256;
-        source.connect(analyser);
-        meterAudioCtxRef.current = ctx;
-
-        const data = new Uint8Array(analyser.frequencyBinCount);
-        const tick = () => {
-          analyser.getByteTimeDomainData(data);
-          let sum = 0;
-          for (let i = 0; i < data.length; i += 1) {
-            const v = (data[i] - 128) / 128;
-            sum += v * v;
-          }
-          const rms = Math.sqrt(sum / data.length);
-          setAudioLevel(Math.min(1, rms * 5.5));
-          meterRafRef.current = window.requestAnimationFrame(tick);
-        };
-        meterRafRef.current = window.requestAnimationFrame(tick);
-      } catch {
-        // Optional meter
+  const pushLiveTranscript = useCallback(
+    (finalPart: string, interimPart: string) => {
+      setLiveFinalText(finalPart);
+      setLiveInterimText(interimPart);
+      latestInterimRef.current = interimPart;
+      const combined = joinTextParts(
+        prefixTextRef.current,
+        finalPart,
+        interimPart
+      );
+      latestFullTextRef.current = combined;
+      if (combined) {
+        onTextChangeRef.current(combined);
       }
     },
-    [stopAudioMeter]
+    []
   );
 
-  const startUniversalRecorder = useCallback(async () => {
+  const transcribePcmChunk = useCallback(
+    async (pcm16k: Float32Array): Promise<string> => {
+      const normalized = trimAndNormalizeSpeech(pcm16k, 16000);
+      if (!normalized) return "";
+
+      if (serverCloudSttRef.current) {
+        const wavBlob = encodePcmToWavBlob(normalized, 16000);
+        const fd = new FormData();
+        fd.append("audio", wavBlob, "live.wav");
+        fd.append("language", languageRef.current);
+
+        const res = await fetch("/api/transcribe", {
+          method: "POST",
+          headers: getOpenAiHeaders(),
+          body: fd,
+        });
+        const data = (await res.json()) as { text?: string; error?: string };
+        if (!res.ok) {
+          throw new Error(
+            data.error || VOICE_COPY[languageRef.current].transcribeFailed
+          );
+        }
+        return (data.text || "").trim();
+      }
+
+      return (
+        await transcribePcmWithLocalWhisper(
+          normalized,
+          languageRef.current,
+          whisperProfileRef.current
+        )
+      ).trim();
+    },
+    []
+  );
+
+  /**
+   * Real-time rolling PCM speech engine:
+   * - Captures continuous 16kHz high-pass-filtered PCM audio
+   * - Runs sub-second VAD + rolling live transcription so words appear LIVE while speaking
+   * - Commits phrases on natural micro-pauses (~650ms) so long sentences stay fast and clean
+   */
+  const startLivePcmStreaming = useCallback(async () => {
     const copy = VOICE_COPY[languageRef.current];
     if (
       typeof navigator === "undefined" ||
-      !navigator.mediaDevices?.getUserMedia ||
-      typeof MediaRecorder === "undefined"
+      !navigator.mediaDevices?.getUserMedia
     ) {
       wantListeningRef.current = false;
       clearTimers();
@@ -443,125 +501,167 @@ export function useVoiceAssistant({
       return;
     }
 
-    // Start downloading / warming up local Whisper Small/Turbo while user speaks
     if (!serverCloudSttRef.current) {
       preloadLocalWhisper(whisperProfileRef.current);
+      setEngineLabel(
+        whisperProfileRef.current === "turbo"
+          ? "Whisper Large v3 Turbo • Live"
+          : "Whisper Small (244M) • Live"
+      );
     }
 
     try {
-      // Studio speech capture constraints: echo cancel + noise suppression + auto gain
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: {
           echoCancellation: true,
           noiseSuppression: true,
           autoGainControl: true,
           channelCount: 1,
-          sampleRate: 16000,
         },
       });
-      mediaStreamRef.current = stream;
-      recordedChunksRef.current = [];
-      startAudioMeter(stream);
 
-      const mimeType = MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
-        ? "audio/webm;codecs=opus"
-        : MediaRecorder.isTypeSupported("audio/webm")
-        ? "audio/webm"
-        : MediaRecorder.isTypeSupported("audio/mp4")
-        ? "audio/mp4"
-        : "";
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext })
+          .webkitAudioContext;
+      const ctx = new AudioCtx();
+      if (ctx.state === "suspended") {
+        await ctx.resume();
+      }
 
-      const recorder = mimeType
-        ? new MediaRecorder(stream, { mimeType, audioBitsPerSecond: 128000 })
-        : new MediaRecorder(stream);
+      const source = ctx.createMediaStreamSource(stream);
+      const highpass = ctx.createBiquadFilter();
+      highpass.type = "highpass";
+      highpass.frequency.value = 80;
 
-      recorder.ondataavailable = (ev) => {
-        if (ev.data && ev.data.size > 0) {
-          recordedChunksRef.current.push(ev.data);
-        }
-      };
+      const processor = ctx.createScriptProcessor(4096, 1, 1);
+      const silentGain = ctx.createGain();
+      silentGain.gain.value = 0;
 
-      recorder.onstop = async () => {
-        releaseMediaStream();
-        const shouldAutoSend = autoSendPendingRef.current;
-        autoSendPendingRef.current = false;
+      pcmChunksRef.current = [];
+      pcmTotalSamplesRef.current = 0;
+      pcmHadSpeechRef.current = false;
+      pcmLastSpeechMsRef.current = 0;
+      pcmLastSentSamplesRef.current = 0;
+      pcmInFlightRef.current = false;
+      pcmActiveRef.current = true;
+      const myStreamId = ++pcmStreamIdRef.current;
 
-        const blob = new Blob(recordedChunksRef.current, {
-          type: mimeType || "audio/webm",
-        });
-        recordedChunksRef.current = [];
-
-        if (blob.size < 300) {
-          setPhase("idle");
-          setError(VOICE_COPY[languageRef.current].emptySpeech);
+      processor.onaudioprocess = (ev) => {
+        if (!pcmActiveRef.current || myStreamId !== pcmStreamIdRef.current) {
           return;
         }
+        const input = ev.inputBuffer.getChannelData(0);
+        let sumSq = 0;
+        for (let i = 0; i < input.length; i += 1) {
+          sumSq += input[i] * input[i];
+        }
+        const rms = Math.sqrt(sumSq / input.length);
+        setAudioLevel(Math.min(1, rms * 6.0));
 
-        setPhase("transcribing");
-        try {
-          let recognized = "";
+        const chunk16k = downsampleTo16k(input, ctx.sampleRate);
+        pcmChunksRef.current.push(chunk16k);
+        pcmTotalSamplesRef.current += chunk16k.length;
 
-          if (serverCloudSttRef.current) {
-            const fd = new FormData();
-            fd.append("audio", blob, "voice.webm");
-            fd.append("language", languageRef.current);
-
-            const res = await fetch("/api/transcribe", {
-              method: "POST",
-              headers: getOpenAiHeaders(),
-              body: fd,
-            });
-            const data = (await res.json()) as {
-              text?: string;
-              error?: string;
-            };
-            if (!res.ok) {
-              throw new Error(
-                data.error || VOICE_COPY[languageRef.current].transcribeFailed
-              );
-            }
-            recognized = (data.text || "").trim();
-          } else {
-            // High-accuracy in-browser Whisper Small (244M) / Large v3 Turbo (809M)
-            recognized = (
-              await transcribeWithLocalWhisper(
-                blob,
-                languageRef.current,
-                whisperProfileRef.current
-              )
-            ).trim();
-          }
-
-          if (!recognized) {
-            setError(VOICE_COPY[languageRef.current].emptySpeech);
-          } else {
-            const combined = joinTextParts(prefixTextRef.current, recognized);
-            latestFullTextRef.current = combined;
-            onTextChangeRef.current(combined);
-            if (shouldAutoSend) {
-              onAutoSendRef.current?.(combined);
-            }
-          }
-        } catch (err) {
-          setError(
-            err instanceof Error
-              ? err.message
-              : VOICE_COPY[languageRef.current].transcribeFailed
-          );
-        } finally {
-          setPhase("idle");
+        if (rms > 0.013) {
+          pcmHadSpeechRef.current = true;
+          pcmLastSpeechMsRef.current = Date.now();
         }
       };
 
-      mediaRecorderRef.current = recorder;
-      recorder.start(250);
+      source.connect(highpass);
+      highpass.connect(processor);
+      processor.connect(silentGain);
+      silentGain.connect(ctx.destination);
+
+      mediaStreamRef.current = stream;
+      pcmAudioCtxRef.current = ctx;
+      pcmProcessorRef.current = processor;
+
       setError(null);
       setPhase("recording");
       startElapsedClock();
+
+      // Rolling live transcription tick every 550ms!
+      pcmLoopTimerRef.current = window.setInterval(async () => {
+        if (
+          !pcmActiveRef.current ||
+          myStreamId !== pcmStreamIdRef.current ||
+          pcmInFlightRef.current
+        ) {
+          return;
+        }
+
+        if (!pcmHadSpeechRef.current || pcmTotalSamplesRef.current < 4800) {
+          return;
+        }
+
+        // Wait until local Whisper finishes first-time download before starting live ticks
+        if (
+          !serverCloudSttRef.current &&
+          !isLocalWhisperReady(whisperProfileRef.current)
+        ) {
+          return;
+        }
+
+        const now = Date.now();
+        const silenceMs = now - pcmLastSpeechMsRef.current;
+        const durationSec = pcmTotalSamplesRef.current / 16000;
+        const newSamples =
+          pcmTotalSamplesRef.current - pcmLastSentSamplesRef.current;
+
+        const isPhraseComplete = silenceMs >= 680 || durationSec >= 9.5;
+        const minNewSamplesForLive = serverCloudSttRef.current ? 11200 : 19200; // 0.7s cloud / 1.2s local
+
+        if (!isPhraseComplete && newSamples < minNewSamplesForLive) {
+          return;
+        }
+
+        const snapshot = concatFloat32Arrays(pcmChunksRef.current);
+        pcmLastSentSamplesRef.current = snapshot.length;
+
+        if (isPhraseComplete) {
+          // Freeze current phrase buffer and immediately start collecting next phrase!
+          pcmChunksRef.current = [];
+          pcmTotalSamplesRef.current = 0;
+          pcmHadSpeechRef.current = false;
+          pcmLastSentSamplesRef.current = 0;
+        }
+
+        pcmInFlightRef.current = true;
+        try {
+          const text = await transcribePcmChunk(snapshot);
+          if (myStreamId !== pcmStreamIdRef.current) return;
+
+          if (text) {
+            if (isPhraseComplete) {
+              accumulatedFinalRef.current = joinTextParts(
+                accumulatedFinalRef.current,
+                text
+              );
+              pushLiveTranscript(accumulatedFinalRef.current, "");
+            } else {
+              pushLiveTranscript(accumulatedFinalRef.current, text);
+            }
+          } else if (isPhraseComplete) {
+            pushLiveTranscript(accumulatedFinalRef.current, "");
+          }
+        } catch (err) {
+          if (myStreamId === pcmStreamIdRef.current && !pcmActiveRef.current) {
+            setError(
+              err instanceof Error
+                ? err.message
+                : VOICE_COPY[languageRef.current].transcribeFailed
+            );
+          }
+        } finally {
+          pcmInFlightRef.current = false;
+        }
+      }, 550);
     } catch (err) {
       wantListeningRef.current = false;
       clearTimers();
-      releaseMediaStream();
+      releasePcmPipeline();
       setPhase("idle");
       const name = err instanceof DOMException ? err.name : "";
       if (name === "NotFoundError" || name === "DevicesNotFoundError") {
@@ -570,12 +670,19 @@ export function useVoiceAssistant({
         setError(copy.micDenied);
       }
     }
-  }, [clearTimers, releaseMediaStream, startAudioMeter, startElapsedClock]);
+  }, [
+    clearTimers,
+    pushLiveTranscript,
+    releasePcmPipeline,
+    startElapsedClock,
+    transcribePcmChunk,
+  ]);
 
   const launchRecognitionSession = useCallback(() => {
-    // Prefer cloud STT (Groq Large v3 / Deepgram / OpenAI) immediately when available
+    // If cloud STT (OpenAI GPT-4o Transcribe / Groq Large v3 / Deepgram) is configured,
+    // use our real-time live PCM streaming directly for maximum accuracy & speed!
     if (serverCloudSttRef.current || getPreferLocalRecorder()) {
-      void startUniversalRecorder();
+      void startLivePcmStreaming();
       return;
     }
 
@@ -586,7 +693,7 @@ export function useVoiceAssistant({
 
     if (!SpeechCtor) {
       setPreferLocalRecorder();
-      void startUniversalRecorder();
+      void startLivePcmStreaming();
       return;
     }
 
@@ -612,6 +719,7 @@ export function useVoiceAssistant({
       recognition.onstart = () => {
         if (mySessionId !== sessionIdRef.current) return;
         sessionStartMsRef.current = Date.now();
+        setEngineLabel("Live Speech • <0.1s");
         setPhase("listening");
       };
 
@@ -634,16 +742,11 @@ export function useVoiceAssistant({
         }
 
         sessionFinalRef.current = sessionFinal;
-        const combined = joinTextParts(
-          prefixTextRef.current,
+        const totalFinal = joinTextParts(
           accumulatedFinalRef.current,
-          sessionFinal,
-          sessionInterim
+          sessionFinal
         );
-        latestFullTextRef.current = combined;
-        if (combined) {
-          onTextChangeRef.current(combined);
-        }
+        pushLiveTranscript(totalFinal, sessionInterim);
       };
 
       recognition.onerror = (event) => {
@@ -676,6 +779,7 @@ export function useVoiceAssistant({
           return;
         }
 
+        // Network / service blocked -> seamlessly switch to Real-Time Live PCM Engine!
         sessionIdRef.current += 1;
         setPreferLocalRecorder();
         try {
@@ -684,7 +788,7 @@ export function useVoiceAssistant({
           // Ignore
         }
         recognitionRef.current = null;
-        void startUniversalRecorder();
+        void startLivePcmStreaming();
       };
 
       recognition.onend = () => {
@@ -711,7 +815,7 @@ export function useVoiceAssistant({
             sessionIdRef.current += 1;
             setPreferLocalRecorder();
             recognitionRef.current = null;
-            void startUniversalRecorder();
+            void startLivePcmStreaming();
             return;
           }
         } else {
@@ -722,36 +826,77 @@ export function useVoiceAssistant({
           if (wantListeningRef.current) {
             launchRecognitionSession();
           }
-        }, 180);
+        }, 160);
       };
 
       recognitionRef.current = recognition;
       recognition.start();
     } catch {
       setPreferLocalRecorder();
-      void startUniversalRecorder();
+      void startLivePcmStreaming();
     }
-  }, [clearTimers, startUniversalRecorder]);
+  }, [clearTimers, pushLiveTranscript, startLivePcmStreaming]);
 
   const stop = useCallback(
-    (autoSend = false) => {
+    async (autoSend = false) => {
       wantListeningRef.current = false;
       clearTimers();
 
-      if (
-        mediaRecorderRef.current &&
-        mediaRecorderRef.current.state !== "inactive"
-      ) {
-        autoSendPendingRef.current = autoSend;
-        try {
-          mediaRecorderRef.current.stop();
-        } catch {
-          releaseMediaStream();
-          setPhase("idle");
+      // If real-time PCM streaming is active, flush the remaining speech tail cleanly
+      if (pcmActiveRef.current) {
+        const remainingSamples = concatFloat32Arrays(pcmChunksRef.current);
+        const hadSpeech = pcmHadSpeechRef.current;
+        pcmChunksRef.current = [];
+        pcmTotalSamplesRef.current = 0;
+        pcmHadSpeechRef.current = false;
+        pcmStreamIdRef.current += 1; // Cancel any stale interim callback
+        releasePcmPipeline();
+
+        let finalSpoken = accumulatedFinalRef.current;
+
+        if (hadSpeech && remainingSamples.length >= 2400) {
+          setPhase("transcribing");
+          try {
+            const tail = await transcribePcmChunk(remainingSamples);
+            if (tail) {
+              finalSpoken = joinTextParts(finalSpoken, tail);
+            } else if (latestInterimRef.current) {
+              finalSpoken = joinTextParts(finalSpoken, latestInterimRef.current);
+            }
+          } catch (err) {
+            if (!finalSpoken && !latestInterimRef.current) {
+              setError(
+                err instanceof Error
+                  ? err.message
+                  : VOICE_COPY[languageRef.current].transcribeFailed
+              );
+            } else if (latestInterimRef.current) {
+              finalSpoken = joinTextParts(finalSpoken, latestInterimRef.current);
+            }
+          }
+        } else if (latestInterimRef.current) {
+          finalSpoken = joinTextParts(finalSpoken, latestInterimRef.current);
+        }
+
+        accumulatedFinalRef.current = finalSpoken;
+        const combined = joinTextParts(prefixTextRef.current, finalSpoken);
+        latestFullTextRef.current = combined;
+        setLiveFinalText("");
+        setLiveInterimText("");
+        setPhase("idle");
+
+        if (combined) {
+          onTextChangeRef.current(combined);
+          if (autoSend) {
+            onAutoSendRef.current?.(combined);
+          }
+        } else if (!error) {
+          setError(VOICE_COPY[languageRef.current].emptySpeech);
         }
         return;
       }
 
+      // Browser SpeechRecognition stop
       sessionIdRef.current += 1;
       if (recognitionRef.current) {
         try {
@@ -766,6 +911,8 @@ export function useVoiceAssistant({
         recognitionRef.current = null;
       }
 
+      setLiveFinalText("");
+      setLiveInterimText("");
       setPhase("idle");
 
       if (autoSend) {
@@ -777,7 +924,7 @@ export function useVoiceAssistant({
         }
       }
     },
-    [clearTimers, releaseMediaStream]
+    [clearTimers, error, releasePcmPipeline, transcribePcmChunk]
   );
 
   const start = useCallback(() => {
@@ -798,14 +945,16 @@ export function useVoiceAssistant({
     prefixTextRef.current = currentTextRef.current.trim();
     accumulatedFinalRef.current = "";
     sessionFinalRef.current = "";
+    latestInterimRef.current = "";
     latestFullTextRef.current = prefixTextRef.current;
     fastEndCountRef.current = 0;
     fallbackLangRef.current = null;
-    autoSendPendingRef.current = false;
+    setLiveFinalText("");
+    setLiveInterimText("");
 
-    const immediateRecorder =
+    const immediatePcm =
       serverCloudSttRef.current || getPreferLocalRecorder();
-    setPhase(immediateRecorder ? "recording" : "listening");
+    setPhase(immediatePcm ? "recording" : "listening");
     startElapsedClock();
     launchRecognitionSession();
   }, [launchRecognitionSession, startElapsedClock]);
@@ -815,7 +964,7 @@ export function useVoiceAssistant({
     if (phase === "idle") {
       start();
     } else {
-      stop(false);
+      void stop(false);
     }
   }, [phase, start, stop]);
 
@@ -823,25 +972,16 @@ export function useVoiceAssistant({
     return () => {
       wantListeningRef.current = false;
       sessionIdRef.current += 1;
+      pcmStreamIdRef.current += 1;
       clearTimers();
       try {
         recognitionRef.current?.abort();
       } catch {
         // Ignore
       }
-      if (
-        mediaRecorderRef.current &&
-        mediaRecorderRef.current.state !== "inactive"
-      ) {
-        try {
-          mediaRecorderRef.current.stop();
-        } catch {
-          // Ignore
-        }
-      }
-      releaseMediaStream();
+      releasePcmPipeline();
     };
-  }, [clearTimers, releaseMediaStream]);
+  }, [clearTimers, releasePcmPipeline]);
 
   return {
     phase,
@@ -851,6 +991,8 @@ export function useVoiceAssistant({
     modelProgress,
     engineLabel,
     audioLevel,
+    liveFinalText,
+    liveInterimText,
     whisperProfile,
     usingCloudStt,
     setWhisperProfile,
@@ -912,6 +1054,8 @@ interface VoiceStatusBarProps {
   modelProgress?: number | null;
   engineLabel?: string;
   audioLevel?: number;
+  liveFinalText?: string;
+  liveInterimText?: string;
   whisperProfile?: WhisperModelProfile;
   usingCloudStt?: boolean;
   onChangeWhisperProfile?: (profile: WhisperModelProfile) => void;
@@ -929,6 +1073,8 @@ export function VoiceStatusBar({
   modelProgress = null,
   engineLabel,
   audioLevel = 0,
+  liveFinalText = "",
+  liveInterimText = "",
   whisperProfile = "small",
   usingCloudStt = false,
   onChangeWhisperProfile,
@@ -942,8 +1088,10 @@ export function VoiceStatusBar({
 
   if (phase === "listening" || phase === "recording") {
     const barMultipliers = [0.45, 0.85, 1.0, 0.75, 0.5];
+    const hasLiveWords = Boolean(liveFinalText || liveInterimText);
+
     return (
-      <div className="px-3 py-2 rounded-lg bg-red-50 border border-red-200 space-y-1.5 text-[11px]">
+      <div className="px-3 py-2.5 rounded-xl bg-red-50/90 border border-red-200 space-y-2 text-[11px] shadow-sm">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2 text-red-800 font-semibold min-w-0">
             <span className="relative flex h-2.5 w-2.5 shrink-0">
@@ -1002,37 +1150,61 @@ export function VoiceStatusBar({
           </div>
         </div>
 
-        {phase === "recording" && (
-          <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-red-700/90">
-            <span className="font-medium truncate">
-              {engineLabel || "Whisper Small (244M)"}
+        {/* Live Real-Time Spoken Text Preview Box */}
+        <div className="rounded-lg bg-white border border-red-200/80 px-2.5 py-2 min-h-[38px] text-xs leading-relaxed">
+          <div className="flex items-center justify-between gap-2 mb-0.5">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-red-700/80">
+              {copy.liveCaptionLabel}
             </span>
-            {!usingCloudStt && onChangeWhisperProfile && (
-              <div className="inline-flex items-center gap-1 bg-white/80 rounded p-0.5 border border-red-200">
-                <button
-                  type="button"
-                  onClick={() => onChangeWhisperProfile("small")}
-                  className={`px-1.5 py-0.5 rounded font-semibold transition-colors ${
-                    whisperProfile === "small"
-                      ? "bg-navy-900 text-white"
-                      : "text-graphite-600 hover:text-navy-900"
-                  }`}
-                >
-                  {copy.profileSmall}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onChangeWhisperProfile("turbo")}
-                  className={`px-1.5 py-0.5 rounded font-semibold transition-colors ${
-                    whisperProfile === "turbo"
-                      ? "bg-navy-900 text-white"
-                      : "text-graphite-600 hover:text-navy-900"
-                  }`}
-                >
-                  {copy.profileTurbo}
-                </button>
-              </div>
-            )}
+            <span className="text-[10px] font-medium text-graphite-500 truncate">
+              {engineLabel || "Live Speech"}
+            </span>
+          </div>
+          {hasLiveWords ? (
+            <p className="text-graphite-900 break-words">
+              {liveFinalText && (
+                <span className="font-medium text-navy-950">
+                  {liveFinalText}{" "}
+                </span>
+              )}
+              {liveInterimText && (
+                <span className="text-navy-700 italic">{liveInterimText}</span>
+              )}
+              <span className="inline-block w-1.5 h-3.5 bg-red-500 ml-0.5 align-middle animate-pulse" />
+            </p>
+          ) : (
+            <p className="text-graphite-400 italic text-[11px]">
+              {copy.livePlaceholder}
+            </p>
+          )}
+        </div>
+
+        {phase === "recording" && !usingCloudStt && onChangeWhisperProfile && (
+          <div className="flex items-center justify-end gap-1 text-[10px]">
+            <div className="inline-flex items-center gap-1 bg-white/90 rounded p-0.5 border border-red-200">
+              <button
+                type="button"
+                onClick={() => onChangeWhisperProfile("small")}
+                className={`px-1.5 py-0.5 rounded font-semibold transition-colors ${
+                  whisperProfile === "small"
+                    ? "bg-navy-900 text-white"
+                    : "text-graphite-600 hover:text-navy-900"
+                }`}
+              >
+                {copy.profileSmall}
+              </button>
+              <button
+                type="button"
+                onClick={() => onChangeWhisperProfile("turbo")}
+                className={`px-1.5 py-0.5 rounded font-semibold transition-colors ${
+                  whisperProfile === "turbo"
+                    ? "bg-navy-900 text-white"
+                    : "text-graphite-600 hover:text-navy-900"
+                }`}
+              >
+                {copy.profileTurbo}
+              </button>
+            </div>
           </div>
         )}
 

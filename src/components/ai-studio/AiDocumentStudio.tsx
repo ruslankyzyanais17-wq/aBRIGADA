@@ -962,6 +962,8 @@ export function AiDocumentStudio() {
                 modelProgress={voice.modelProgress}
                 engineLabel={voice.engineLabel}
                 audioLevel={voice.audioLevel}
+                liveFinalText={voice.liveFinalText}
+                liveInterimText={voice.liveInterimText}
                 whisperProfile={voice.whisperProfile}
                 usingCloudStt={voice.usingCloudStt}
                 onChangeWhisperProfile={voice.setWhisperProfile}

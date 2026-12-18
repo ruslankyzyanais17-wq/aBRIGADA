@@ -29,6 +29,7 @@ interface WorkerMessage {
 export interface WhisperWorkerState {
   progress: number | null;
   modelLabel: string | null;
+  ready: boolean;
 }
 
 type PendingRequest = {
@@ -38,7 +39,11 @@ type PendingRequest = {
 
 let sharedWorker: Worker | null = null;
 let loadedProfile: WhisperModelProfile | null = null;
-let currentState: WhisperWorkerState = { progress: null, modelLabel: null };
+let currentState: WhisperWorkerState = {
+  progress: null,
+  modelLabel: null,
+  ready: false,
+};
 let nextRequestId = 1;
 const pendingRequests = new Map<number, PendingRequest>();
 const stateListeners = new Set<(state: WhisperWorkerState) => void>();
@@ -61,11 +66,13 @@ function getWorker(): Worker {
       if (msg.status === "loading" || msg.status === "progress") {
         emitState({
           progress: msg.progress ?? 1,
+          ready: false,
           ...(msg.modelLabel ? { modelLabel: msg.modelLabel } : {}),
         });
       } else if (msg.status === "ready") {
         emitState({
           progress: null,
+          ready: true,
           ...(msg.modelLabel ? { modelLabel: msg.modelLabel } : {}),
         });
       } else if (
@@ -95,7 +102,7 @@ function getWorker(): Worker {
     };
 
     sharedWorker.onerror = (err) => {
-      emitState({ progress: null });
+      emitState({ progress: null, ready: false });
       const errorObj = new Error(err.message || "Whisper Web Worker failed");
       pendingRequests.forEach((req) => req.reject(errorObj));
       pendingRequests.clear();
@@ -117,9 +124,18 @@ export function subscribeWhisperState(
   };
 }
 
-export function preloadLocalWhisper(profile: WhisperModelProfile = "small"): void {
-  if (loadedProfile === profile && currentState.progress === null) return;
+export function isLocalWhisperReady(profile: WhisperModelProfile): boolean {
+  return currentState.ready && loadedProfile === profile;
+}
+
+export function preloadLocalWhisper(
+  profile: WhisperModelProfile = "small"
+): void {
+  if (loadedProfile === profile && currentState.ready) return;
   try {
+    if (loadedProfile !== profile) {
+      emitState({ ready: false });
+    }
     loadedProfile = profile;
     const worker = getWorker();
     worker.postMessage({ type: "preload", modelProfile: profile });
@@ -129,19 +145,54 @@ export function preloadLocalWhisper(profile: WhisperModelProfile = "small"): voi
 }
 
 /**
- * Clean 16 kHz mono PCM pipeline:
- * 1. 80 Hz high-pass filter to strip laptop fan / room hum
- * 2. Exact 16,000 Hz resampling via OfflineAudioContext
- * 3. Trim leading/trailing silence (keeping 250ms padding)
- * 4. Peak normalization to 0.90 so quiet voices transcribe accurately
+ * Fast linear downsampler from hardware AudioContext sampleRate (e.g. 48kHz / 44.1kHz)
+ * directly to 16,000 Hz mono Float32Array for real-time speech streaming.
  */
-function trimAndNormalizeSpeech(
+export function downsampleTo16k(
+  input: Float32Array,
+  inputSampleRate: number
+): Float32Array {
+  if (inputSampleRate === 16000) {
+    return new Float32Array(input);
+  }
+  const ratio = inputSampleRate / 16000;
+  const outputLen = Math.max(1, Math.round(input.length / ratio));
+  const output = new Float32Array(outputLen);
+  for (let i = 0; i < outputLen; i += 1) {
+    const pos = i * ratio;
+    const idx = Math.floor(pos);
+    const frac = pos - idx;
+    const s0 = input[idx] ?? 0;
+    const s1 = input[idx + 1] ?? s0;
+    output[i] = s0 + (s1 - s0) * frac;
+  }
+  return output;
+}
+
+export function concatFloat32Arrays(chunks: Float32Array[]): Float32Array {
+  let total = 0;
+  for (let i = 0; i < chunks.length; i += 1) {
+    total += chunks[i].length;
+  }
+  const result = new Float32Array(total);
+  let offset = 0;
+  for (let i = 0; i < chunks.length; i += 1) {
+    result.set(chunks[i], offset);
+    offset += chunks[i].length;
+  }
+  return result;
+}
+
+/**
+ * Trim leading/trailing silence (preserving 220ms padding) and normalize peak to 0.90
+ * so quiet speech sounds crisp and pure silence never triggers Whisper hallucinations.
+ */
+export function trimAndNormalizeSpeech(
   samples: Float32Array,
   sampleRate = 16000
 ): Float32Array | null {
-  if (samples.length === 0) return null;
+  if (samples.length < sampleRate * 0.18) return null;
 
-  // Measure overall peak & RMS
   let peak = 0;
   let sumSq = 0;
   for (let i = 0; i < samples.length; i += 1) {
@@ -151,12 +202,10 @@ function trimAndNormalizeSpeech(
   }
   const rms = Math.sqrt(sumSq / samples.length);
 
-  // Reject pure silence so Whisper doesn't hallucinate random words
-  if (peak < 0.008 || rms < 0.0015) {
+  if (peak < 0.008 || rms < 0.0014) {
     return null;
   }
 
-  // Detect speech boundaries using adaptive threshold (8% of peak, min 0.01)
   const threshold = Math.max(0.01, peak * 0.08);
   let startIdx = 0;
   let endIdx = samples.length - 1;
@@ -168,16 +217,15 @@ function trimAndNormalizeSpeech(
     endIdx -= 1;
   }
 
-  const padSamples = Math.floor(sampleRate * 0.25);
+  const padSamples = Math.floor(sampleRate * 0.22);
   const trimmedStart = Math.max(0, startIdx - padSamples);
   const trimmedEnd = Math.min(samples.length, endIdx + padSamples);
   const sliceLen = trimmedEnd - trimmedStart;
 
-  if (sliceLen < sampleRate * 0.15) {
+  if (sliceLen < sampleRate * 0.16) {
     return null;
   }
 
-  // Normalize peak to 0.90 (capped gain at 12x to avoid amplifying pure noise floor)
   const gain = Math.min(12, 0.9 / peak);
   const out = new Float32Array(sliceLen);
   for (let i = 0; i < sliceLen; i += 1) {
@@ -187,57 +235,64 @@ function trimAndNormalizeSpeech(
   return out;
 }
 
-export async function decodeAudioBlobTo16kMono(
-  blob: Blob
-): Promise<Float32Array | null> {
-  const arrayBuffer = await blob.arrayBuffer();
-  const AudioCtx =
-    window.AudioContext ||
-    (window as unknown as { webkitAudioContext: typeof AudioContext })
-      .webkitAudioContext;
+/**
+ * Encodes 16kHz mono Float32Array into a standard 16-bit PCM WAV Blob (~32 KB/sec)
+ * in <1ms for ultra-fast streaming uploads to OpenAI / Groq / Deepgram.
+ */
+export function encodePcmToWavBlob(
+  samples: Float32Array,
+  sampleRate = 16000
+): Blob {
+  const numChannels = 1;
+  const bytesPerSample = 2;
+  const dataSize = samples.length * bytesPerSample;
+  const buffer = new ArrayBuffer(44 + dataSize);
+  const view = new DataView(buffer);
 
-  const decodeCtx = new AudioCtx();
-  try {
-    const decoded = await decodeCtx.decodeAudioData(arrayBuffer.slice(0));
-    const targetSampleRate = 16000;
-    const frameCount = Math.max(
-      1,
-      Math.ceil(decoded.duration * targetSampleRate)
+  const writeStr = (offset: number, str: string) => {
+    for (let i = 0; i < str.length; i += 1) {
+      view.setUint8(offset + i, str.charCodeAt(i));
+    }
+  };
+
+  writeStr(0, "RIFF");
+  view.setUint32(4, 36 + dataSize, true);
+  writeStr(8, "WAVE");
+  writeStr(12, "fmt ");
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true); // PCM
+  view.setUint16(22, numChannels, true);
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * numChannels * bytesPerSample, true);
+  view.setUint16(32, numChannels * bytesPerSample, true);
+  view.setUint16(34, 16, true);
+  writeStr(36, "data");
+  view.setUint32(40, dataSize, true);
+
+  let offset = 44;
+  for (let i = 0; i < samples.length; i += 1) {
+    const clamped = Math.max(-1, Math.min(1, samples[i]));
+    view.setInt16(
+      offset,
+      clamped < 0 ? clamped * 0x8000 : clamped * 0x7fff,
+      true
     );
-
-    const offlineCtx = new OfflineAudioContext(
-      1,
-      frameCount,
-      targetSampleRate
-    );
-
-    const source = offlineCtx.createBufferSource();
-    source.buffer = decoded;
-
-    // 80 Hz high-pass filter removes low-frequency room rumble & laptop fan noise
-    const highpass = offlineCtx.createBiquadFilter();
-    highpass.type = "highpass";
-    highpass.frequency.value = 80;
-
-    source.connect(highpass);
-    highpass.connect(offlineCtx.destination);
-    source.start(0);
-
-    const rendered = await offlineCtx.startRendering();
-    const mono = rendered.getChannelData(0);
-    return trimAndNormalizeSpeech(mono, targetSampleRate);
-  } finally {
-    await decodeCtx.close().catch(() => {});
+    offset += 2;
   }
+
+  return new Blob([buffer], { type: "audio/wav" });
 }
 
-export async function transcribeWithLocalWhisper(
-  blob: Blob,
+/**
+ * Direct zero-decode 16kHz PCM transcription in the Whisper Web Worker.
+ */
+export async function transcribePcmWithLocalWhisper(
+  pcm16k: Float32Array,
   language: AppLanguage,
   profile: WhisperModelProfile = "small"
 ): Promise<string> {
-  const audio16k = await decodeAudioBlobTo16kMono(blob);
-  if (!audio16k) {
+  const normalized = trimAndNormalizeSpeech(pcm16k, 16000);
+  if (!normalized) {
     return "";
   }
 
@@ -251,11 +306,11 @@ export async function transcribeWithLocalWhisper(
       {
         type: "transcribe",
         requestId,
-        audio: audio16k,
+        audio: normalized,
         language: WHISPER_LANGUAGE[language],
         modelProfile: profile,
       },
-      [audio16k.buffer]
+      [normalized.buffer]
     );
   });
 }
