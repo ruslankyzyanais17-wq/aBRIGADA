@@ -958,6 +958,8 @@ export function AiDocumentStudio() {
                 language={language}
                 phase={voice.phase}
                 elapsedSec={voice.elapsedSec}
+                modelProgress={voice.modelProgress}
+                audioLevel={voice.audioLevel}
                 error={voice.error}
                 canSend={Boolean(promptInput.trim())}
                 onStop={() => voice.stop(false)}

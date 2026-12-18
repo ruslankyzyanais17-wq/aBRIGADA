@@ -11,6 +11,11 @@ import {
   VolumeX,
 } from "lucide-react";
 import { AppLanguage } from "@/types/document";
+import {
+  preloadLocalWhisper,
+  subscribeWhisperProgress,
+  transcribeWithLocalWhisper,
+} from "@/lib/localWhisper";
 
 interface SpeechRecognitionAlternativeLike {
   transcript: string;
@@ -59,6 +64,8 @@ declare global {
 
 export type VoicePhase = "idle" | "listening" | "recording" | "transcribing";
 
+const PREFER_LOCAL_RECORDER_KEY = "abrigada_voice_prefer_local_v1";
+
 const SPEECH_LOCALE: Record<AppLanguage, string> = {
   ru: "ru-RU",
   kz: "kk-KZ",
@@ -73,13 +80,14 @@ const VOICE_COPY: Record<
     listening: string;
     recording: string;
     transcribing: string;
+    loadingModelPrefix: string;
     stopBtn: string;
     sendNowBtn: string;
     unsupported: string;
     micDenied: string;
     noMic: string;
-    networkBlocked: string;
-    browserClosed: string;
+    emptySpeech: string;
+    transcribeFailed: string;
     ttsOn: string;
     ttsOff: string;
   }
@@ -88,20 +96,21 @@ const VOICE_COPY: Record<
     startMic: "Голосовой ввод (надиктуйте промпт)",
     stopMic: "Остановить запись голоса",
     listening: "Слушаю... Говорите в микрофон",
-    recording: "Идёт запись голоса (Whisper)...",
-    transcribing: "Распознаю голосовое сообщение...",
+    recording: "Запись голоса... Говорите, затем нажмите «Стоп» или «Отправить»",
+    transcribing: "Распознаю речь (Whisper AI)...",
+    loadingModelPrefix: "Загрузка офлайн-модели речи",
     stopBtn: "Стоп",
     sendNowBtn: "Отправить",
     unsupported:
-      "Встроенное распознавание речи не поддерживается этим браузером. Используйте Google Chrome или укажите OPENAI_API_KEY для серверного Whisper.",
+      "Ваш браузер не поддерживает доступ к микрофону. Откройте сайт по HTTPS в современном браузере.",
     micDenied:
       "Доступ к микрофону запрещён. Нажмите на значок замка/микрофона в адресной строке браузера и разрешите микрофон.",
     noMic:
-      "Микрофон не обнаружен или занят другой программой. Проверьте подключение микрофона в настройках Windows.",
-    networkBlocked:
-      "Ошибка сети распознавания речи (network): ваш браузер (Edge / Brave / Opera / Яндекс или VPN) блокирует встроенный сервис Google Speech. Откройте страницу в Google Chrome или добавьте OPENAI_API_KEY в Vercel для Whisper.",
-    browserClosed:
-      "Браузер сразу завершил сессию распознавания речи. Проверьте разрешение микрофона или откройте сайт в Google Chrome.",
+      "Микрофон не обнаружен или занят другой программой. Проверьте подключение микрофона в настройках системы.",
+    emptySpeech:
+      "Речь не распознана (слишком тихо или пустая запись). Попробуйте сказать ближе к микрофону.",
+    transcribeFailed:
+      "Не удалось распознать аудиозапись. Повторите попытку.",
     ttsOn: "Озвучка ответов ИИ включена (нажмите чтобы выключить)",
     ttsOff: "Включить голосовую озвучку ответов ИИ",
   },
@@ -109,20 +118,20 @@ const VOICE_COPY: Record<
     startMic: "Дауыспен енгізу (промптты айтыңыз)",
     stopMic: "Дауыс жазуды тоқтату",
     listening: "Тыңдап тұрмын... Микрофонға айтыңыз",
-    recording: "Дауыс жазылуда (Whisper)...",
-    transcribing: "Дауыстық хабарлама танылуда...",
+    recording: "Дауыс жазылуда... Айтып болып «Тоқтату» немесе «Жіберу» басыңыз",
+    transcribing: "Дауыс танылуда (Whisper AI)...",
+    loadingModelPrefix: "Офлайн сөйлеу моделін жүктеу",
     stopBtn: "Тоқтату",
     sendNowBtn: "Жіберу",
     unsupported:
-      "Бұл браузер кірістірілген дауыс тануды қолдамайды. Google Chrome қолданыңыз немесе серверлік Whisper үшін OPENAI_API_KEY қосыңыз.",
+      "Браузеріңіз микрофонды қолдамайды. Сайтты HTTPS арқылы заманауи браузерде ашыңыз.",
     micDenied:
       "Микрофонға рұқсат жоқ. Браузердің мекенжай жолағындағы микрофон белгішесін басып, рұқсат беріңіз.",
     noMic:
-      "Микрофон табылмады немесе басқа бағдарлама пайдаланып жатыр. Windows баптауларын тексеріңіз.",
-    networkBlocked:
-      "Дауыс тану желісінің қатесі (network): бұл браузер (Edge / Brave / Opera / VPN) Google Speech қызметін бұғаттайды. Google Chrome-да ашыңыз немесе OPENAI_API_KEY қосыңыз.",
-    browserClosed:
-      "Браузер дауыс тану сессиясын бірден аяқтады. Микрофон рұқсатын тексеріңіз немесе Google Chrome қолданыңыз.",
+      "Микрофон табылмады немесе басқа бағдарлама пайдаланып жатыр. Жүйе баптауларын тексеріңіз.",
+    emptySpeech:
+      "Дауыс естілмеді. Микрофонға жақынырақ айтып, қайта көріңіз.",
+    transcribeFailed: "Аудиожазбаны тану сәтсіз аяқталды. Қайта көріңіз.",
     ttsOn: "AI жауаптарын дауыстап оқу қосулы",
     ttsOff: "AI жауаптарын дауыстап оқуды қосу",
   },
@@ -130,20 +139,20 @@ const VOICE_COPY: Record<
     startMic: "Voice input (speak your prompt)",
     stopMic: "Stop voice recording",
     listening: "Listening... Speak into your microphone",
-    recording: "Recording audio (Whisper)...",
-    transcribing: "Transcribing voice message...",
+    recording: "Recording voice... Speak, then click Stop or Send",
+    transcribing: "Transcribing speech (Whisper AI)...",
+    loadingModelPrefix: "Loading offline speech model",
     stopBtn: "Stop",
     sendNowBtn: "Send",
     unsupported:
-      "Built-in speech recognition is not supported in this browser. Use Google Chrome or configure OPENAI_API_KEY for server Whisper.",
+      "Your browser does not support microphone capture. Please open the app over HTTPS in a modern browser.",
     micDenied:
       "Microphone access denied. Click the lock/mic icon in your browser address bar and allow microphone access.",
     noMic:
       "No microphone detected or it is busy in another app. Check your system audio settings.",
-    networkBlocked:
-      "Speech recognition network error: this browser (Edge / Brave / Opera / VPN) blocks Google's built-in speech endpoint. Open in Google Chrome or set OPENAI_API_KEY for Whisper.",
-    browserClosed:
-      "The browser closed the speech session immediately. Check microphone permissions or open in Google Chrome.",
+    emptySpeech:
+      "No speech detected (recording too quiet or empty). Please speak closer to the microphone.",
+    transcribeFailed: "Failed to transcribe the audio recording. Please try again.",
     ttsOn: "AI voice readout ON (click to mute)",
     ttsOff: "Enable AI voice readout",
   },
@@ -160,6 +169,24 @@ function formatDuration(seconds: number): string {
   const mins = Math.floor(seconds / 60);
   const secs = seconds % 60;
   return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+}
+
+function getPreferLocalRecorder(): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    return window.sessionStorage.getItem(PREFER_LOCAL_RECORDER_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function setPreferLocalRecorder(): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.sessionStorage.setItem(PREFER_LOCAL_RECORDER_KEY, "1");
+  } catch {
+    // Ignore storage errors
+  }
 }
 
 export function speakAiText(text: string, language: AppLanguage): void {
@@ -201,11 +228,15 @@ export function useVoiceAssistant({
   const [phase, setPhase] = useState<VoicePhase>("idle");
   const [error, setError] = useState<string | null>(null);
   const [elapsedSec, setElapsedSec] = useState(0);
+  const [modelProgress, setModelProgress] = useState<number | null>(null);
+  const [audioLevel, setAudioLevel] = useState(0);
 
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
   const recordedChunksRef = useRef<Blob[]>([]);
+  const meterAudioCtxRef = useRef<AudioContext | null>(null);
+  const meterRafRef = useRef<number | null>(null);
 
   const wantListeningRef = useRef(false);
   const sessionIdRef = useRef(0);
@@ -221,10 +252,9 @@ export function useVoiceAssistant({
   const gotSpeechInSessionRef = useRef(false);
   const fastEndCountRef = useRef(0);
   const fallbackLangRef = useRef<string | null>(null);
-  const whisperAvailableRef = useRef(false);
+  const serverWhisperAvailableRef = useRef(false);
   const autoSendPendingRef = useRef(false);
 
-  // Keep latest callbacks/values in refs so active sessions never get disturbed by re-renders
   const languageRef = useRef(language);
   const currentTextRef = useRef(currentText);
   const onTextChangeRef = useRef(onTextChange);
@@ -235,14 +265,17 @@ export function useVoiceAssistant({
   onTextChangeRef.current = onTextChange;
   onAutoSendRef.current = onAutoSend;
 
-  // Check once whether server Whisper transcription is available as a fallback
+  useEffect(() => {
+    return subscribeWhisperProgress(setModelProgress);
+  }, []);
+
   useEffect(() => {
     let active = true;
     fetch("/api/transcribe")
       .then((res) => (res.ok ? res.json() : null))
       .then((data: { available?: boolean } | null) => {
         if (active && data?.available) {
-          whisperAvailableRef.current = true;
+          serverWhisperAvailableRef.current = true;
         }
       })
       .catch(() => {
@@ -264,12 +297,25 @@ export function useVoiceAssistant({
     }
   }, []);
 
+  const stopAudioMeter = useCallback(() => {
+    if (meterRafRef.current !== null) {
+      window.cancelAnimationFrame(meterRafRef.current);
+      meterRafRef.current = null;
+    }
+    if (meterAudioCtxRef.current) {
+      meterAudioCtxRef.current.close().catch(() => {});
+      meterAudioCtxRef.current = null;
+    }
+    setAudioLevel(0);
+  }, []);
+
   const releaseMediaStream = useCallback(() => {
+    stopAudioMeter();
     if (mediaStreamRef.current) {
       mediaStreamRef.current.getTracks().forEach((track) => track.stop());
       mediaStreamRef.current = null;
     }
-  }, []);
+  }, [stopAudioMeter]);
 
   const startElapsedClock = useCallback(() => {
     if (elapsedTimerRef.current !== null) {
@@ -281,7 +327,42 @@ export function useVoiceAssistant({
     }, 1000);
   }, []);
 
-  const startMediaRecorderFallback = useCallback(async () => {
+  const startAudioMeter = useCallback(
+    (stream: MediaStream) => {
+      stopAudioMeter();
+      try {
+        const AudioCtx =
+          window.AudioContext ||
+          (window as unknown as { webkitAudioContext: typeof AudioContext })
+            .webkitAudioContext;
+        const ctx = new AudioCtx();
+        const source = ctx.createMediaStreamSource(stream);
+        const analyser = ctx.createAnalyser();
+        analyser.fftSize = 256;
+        source.connect(analyser);
+        meterAudioCtxRef.current = ctx;
+
+        const data = new Uint8Array(analyser.frequencyBinCount);
+        const tick = () => {
+          analyser.getByteTimeDomainData(data);
+          let sum = 0;
+          for (let i = 0; i < data.length; i += 1) {
+            const v = (data[i] - 128) / 128;
+            sum += v * v;
+          }
+          const rms = Math.sqrt(sum / data.length);
+          setAudioLevel(Math.min(1, rms * 5.5));
+          meterRafRef.current = window.requestAnimationFrame(tick);
+        };
+        meterRafRef.current = window.requestAnimationFrame(tick);
+      } catch {
+        // Optional meter
+      }
+    },
+    [stopAudioMeter]
+  );
+
+  const startUniversalRecorder = useCallback(async () => {
     const copy = VOICE_COPY[languageRef.current];
     if (
       typeof navigator === "undefined" ||
@@ -295,15 +376,23 @@ export function useVoiceAssistant({
       return;
     }
 
+    // Preload offline Whisper model in the background while user is speaking!
+    if (!serverWhisperAvailableRef.current) {
+      preloadLocalWhisper();
+    }
+
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       mediaStreamRef.current = stream;
       recordedChunksRef.current = [];
+      startAudioMeter(stream);
 
       const mimeType = MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
         ? "audio/webm;codecs=opus"
         : MediaRecorder.isTypeSupported("audio/webm")
         ? "audio/webm"
+        : MediaRecorder.isTypeSupported("audio/mp4")
+        ? "audio/mp4"
         : "";
 
       const recorder = mimeType
@@ -326,35 +415,58 @@ export function useVoiceAssistant({
         });
         recordedChunksRef.current = [];
 
-        if (blob.size < 400) {
+        if (blob.size < 300) {
           setPhase("idle");
+          setError(VOICE_COPY[languageRef.current].emptySpeech);
           return;
         }
 
         setPhase("transcribing");
         try {
-          const fd = new FormData();
-          fd.append("audio", blob, "voice.webm");
-          fd.append("language", languageRef.current);
+          let recognized = "";
 
-          const res = await fetch("/api/transcribe", {
-            method: "POST",
-            body: fd,
-          });
-          const data = (await res.json()) as { text?: string; error?: string };
-          if (!res.ok) {
-            throw new Error(data.error || copy.networkBlocked);
+          if (serverWhisperAvailableRef.current) {
+            const fd = new FormData();
+            fd.append("audio", blob, "voice.webm");
+            fd.append("language", languageRef.current);
+
+            const res = await fetch("/api/transcribe", {
+              method: "POST",
+              body: fd,
+            });
+            const data = (await res.json()) as {
+              text?: string;
+              error?: string;
+            };
+            if (!res.ok) {
+              throw new Error(
+                data.error || VOICE_COPY[languageRef.current].transcribeFailed
+              );
+            }
+            recognized = (data.text || "").trim();
+          } else {
+            // 100% in-browser offline Whisper AI (WebAssembly Web Worker)
+            recognized = (
+              await transcribeWithLocalWhisper(blob, languageRef.current)
+            ).trim();
           }
-          const combined = joinTextParts(prefixTextRef.current, data.text || "");
-          latestFullTextRef.current = combined;
-          if (combined) {
+
+          if (!recognized) {
+            setError(VOICE_COPY[languageRef.current].emptySpeech);
+          } else {
+            const combined = joinTextParts(prefixTextRef.current, recognized);
+            latestFullTextRef.current = combined;
             onTextChangeRef.current(combined);
             if (shouldAutoSend) {
               onAutoSendRef.current?.(combined);
             }
           }
         } catch (err) {
-          setError(err instanceof Error ? err.message : copy.networkBlocked);
+          setError(
+            err instanceof Error
+              ? err.message
+              : VOICE_COPY[languageRef.current].transcribeFailed
+          );
         } finally {
           setPhase("idle");
         }
@@ -362,32 +474,39 @@ export function useVoiceAssistant({
 
       mediaRecorderRef.current = recorder;
       recorder.start(250);
+      setError(null);
       setPhase("recording");
       startElapsedClock();
-    } catch {
+    } catch (err) {
       wantListeningRef.current = false;
       clearTimers();
       releaseMediaStream();
       setPhase("idle");
-      setError(copy.micDenied);
+      const name = err instanceof DOMException ? err.name : "";
+      if (name === "NotFoundError" || name === "DevicesNotFoundError") {
+        setError(copy.noMic);
+      } else {
+        setError(copy.micDenied);
+      }
     }
-  }, [clearTimers, releaseMediaStream, startElapsedClock]);
+  }, [clearTimers, releaseMediaStream, startAudioMeter, startElapsedClock]);
 
   const launchRecognitionSession = useCallback(() => {
+    // If this browser already hit a SpeechRecognition network error earlier,
+    // skip straight to universal MediaRecorder + Whisper without delay!
+    if (getPreferLocalRecorder()) {
+      void startUniversalRecorder();
+      return;
+    }
+
     const SpeechCtor =
       typeof window !== "undefined"
         ? window.SpeechRecognition || window.webkitSpeechRecognition
         : undefined;
 
     if (!SpeechCtor) {
-      if (whisperAvailableRef.current) {
-        void startMediaRecorderFallback();
-      } else {
-        wantListeningRef.current = false;
-        clearTimers();
-        setPhase("idle");
-        setError(VOICE_COPY[languageRef.current].unsupported);
-      }
+      setPreferLocalRecorder();
+      void startUniversalRecorder();
       return;
     }
 
@@ -452,24 +571,16 @@ export function useVoiceAssistant({
         const copy = VOICE_COPY[languageRef.current];
         const code = event.error;
 
-        // Silence timeout — keep listening cleanly!
-        if (code === "no-speech") {
+        if (code === "no-speech" || code === "aborted") {
           return;
         }
 
-        // Intentional stop or benign interruption
-        if (code === "aborted") {
-          if (!wantListeningRef.current) return;
-          return;
-        }
-
-        // Fallback kk-KZ -> ru-RU if browser lacks Kazakh speech pack
         if (code === "language-not-supported" && targetLang !== "ru-RU") {
           fallbackLangRef.current = "ru-RU";
           return;
         }
 
-        if (code === "not-allowed" || code === "service-not-allowed") {
+        if (code === "not-allowed") {
           wantListeningRef.current = false;
           clearTimers();
           setPhase("idle");
@@ -485,30 +596,17 @@ export function useVoiceAssistant({
           return;
         }
 
-        if (code === "network") {
-          // Edge / Brave / Opera / Yandex / VPN often block Google's Speech API.
-          // If server Whisper is configured, seamlessly fall back to MediaRecorder!
-          if (whisperAvailableRef.current) {
-            try {
-              recognition.abort();
-            } catch {
-              // Ignore
-            }
-            recognitionRef.current = null;
-            void startMediaRecorderFallback();
-            return;
-          }
-          wantListeningRef.current = false;
-          clearTimers();
-          setPhase("idle");
-          setError(copy.networkBlocked);
-          return;
+        // For "network", "service-not-allowed", or any browser Speech API block:
+        // Seamlessly switch to Universal MediaRecorder + Offline Whisper AI!
+        sessionIdRef.current += 1;
+        setPreferLocalRecorder();
+        try {
+          recognition.abort();
+        } catch {
+          // Ignore
         }
-
-        wantListeningRef.current = false;
-        clearTimers();
-        setPhase("idle");
-        setError(`${copy.browserClosed} (${code})`);
+        recognitionRef.current = null;
+        void startUniversalRecorder();
       };
 
       recognition.onend = () => {
@@ -531,23 +629,18 @@ export function useVoiceAssistant({
         const sessionDurationMs = Date.now() - sessionStartMsRef.current;
         if (sessionDurationMs < 700 && !gotSpeechInSessionRef.current) {
           fastEndCountRef.current += 1;
-          if (fastEndCountRef.current >= 3) {
-            if (whisperAvailableRef.current) {
-              recognitionRef.current = null;
-              void startMediaRecorderFallback();
-              return;
-            }
-            wantListeningRef.current = false;
-            clearTimers();
-            setPhase("idle");
-            setError(VOICE_COPY[languageRef.current].browserClosed);
+          if (fastEndCountRef.current >= 2) {
+            // Browser immediately terminated SpeechRecognition — switch to Local Whisper!
+            sessionIdRef.current += 1;
+            setPreferLocalRecorder();
+            recognitionRef.current = null;
+            void startUniversalRecorder();
             return;
           }
         } else {
           fastEndCountRef.current = 0;
         }
 
-        // Automatically keep listening until user explicitly clicks Stop
         restartTimerRef.current = window.setTimeout(() => {
           if (wantListeningRef.current) {
             launchRecognitionSession();
@@ -558,16 +651,10 @@ export function useVoiceAssistant({
       recognitionRef.current = recognition;
       recognition.start();
     } catch {
-      if (whisperAvailableRef.current) {
-        void startMediaRecorderFallback();
-      } else {
-        wantListeningRef.current = false;
-        clearTimers();
-        setPhase("idle");
-        setError(VOICE_COPY[languageRef.current].unsupported);
-      }
+      setPreferLocalRecorder();
+      void startUniversalRecorder();
     }
-  }, [clearTimers, startMediaRecorderFallback]);
+  }, [clearTimers, startUniversalRecorder]);
 
   const stop = useCallback(
     (autoSend = false) => {
@@ -620,7 +707,6 @@ export function useVoiceAssistant({
     setError(null);
     stopAiSpeech();
 
-    // Clean any lingering previous recognition instance
     if (recognitionRef.current) {
       sessionIdRef.current += 1;
       try {
@@ -640,7 +726,7 @@ export function useVoiceAssistant({
     fallbackLangRef.current = null;
     autoSendPendingRef.current = false;
 
-    setPhase("listening");
+    setPhase(getPreferLocalRecorder() ? "recording" : "listening");
     startElapsedClock();
     launchRecognitionSession();
   }, [launchRecognitionSession, startElapsedClock]);
@@ -654,7 +740,6 @@ export function useVoiceAssistant({
     }
   }, [phase, start, stop]);
 
-  // Cleanup on unmount
   useEffect(() => {
     return () => {
       wantListeningRef.current = false;
@@ -684,6 +769,8 @@ export function useVoiceAssistant({
     isActive: phase === "listening" || phase === "recording",
     isTranscribing: phase === "transcribing",
     elapsedSec,
+    modelProgress,
+    audioLevel,
     error,
     clearError: () => setError(null),
     start,
@@ -739,6 +826,8 @@ interface VoiceStatusBarProps {
   language: AppLanguage;
   phase: VoicePhase;
   elapsedSec: number;
+  modelProgress?: number | null;
+  audioLevel?: number;
   error: string | null;
   canSend: boolean;
   onStop: () => void;
@@ -750,6 +839,8 @@ export function VoiceStatusBar({
   language,
   phase,
   elapsedSec,
+  modelProgress = null,
+  audioLevel = 0,
   error,
   canSend,
   onStop,
@@ -759,50 +850,103 @@ export function VoiceStatusBar({
   const copy = VOICE_COPY[language];
 
   if (phase === "listening" || phase === "recording") {
+    const barMultipliers = [0.45, 0.85, 1.0, 0.75, 0.5];
     return (
-      <div className="px-3 py-2 rounded-lg bg-red-50 border border-red-200 flex flex-wrap items-center justify-between gap-2 text-[11px]">
-        <div className="flex items-center gap-2 text-red-800 font-semibold min-w-0">
-          <span className="relative flex h-2.5 w-2.5 shrink-0">
-            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-red-500 opacity-75" />
-            <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-red-600" />
-          </span>
-          <span className="truncate">
-            {phase === "recording" ? copy.recording : copy.listening}
-          </span>
-          <span className="font-mono text-[10.5px] px-1.5 py-0.5 rounded bg-red-100 text-red-900 shrink-0">
-            {formatDuration(elapsedSec)}
-          </span>
-        </div>
+      <div className="px-3 py-2 rounded-lg bg-red-50 border border-red-200 space-y-1.5 text-[11px]">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 text-red-800 font-semibold min-w-0">
+            <span className="relative flex h-2.5 w-2.5 shrink-0">
+              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-red-500 opacity-75" />
+              <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-red-600" />
+            </span>
 
-        <div className="flex items-center gap-1.5 shrink-0">
-          <button
-            type="button"
-            onClick={onStop}
-            className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-white border border-red-300 text-red-700 hover:bg-red-100 font-semibold transition-colors"
-          >
-            <Square className="w-3 h-3 fill-current" />
-            <span>{copy.stopBtn}</span>
-          </button>
-          {(canSend || phase === "recording") && (
+            {phase === "recording" && (
+              <span
+                className="inline-flex items-end gap-0.5 h-3.5 shrink-0"
+                aria-hidden="true"
+              >
+                {barMultipliers.map((mult, idx) => {
+                  const pct = Math.max(
+                    22,
+                    Math.min(100, Math.round((0.18 + audioLevel * mult) * 100))
+                  );
+                  return (
+                    <span
+                      key={idx}
+                      className="w-1 rounded-full bg-red-600 transition-all duration-75"
+                      style={{ height: `${pct}%` }}
+                    />
+                  );
+                })}
+              </span>
+            )}
+
+            <span className="truncate">
+              {phase === "recording" ? copy.recording : copy.listening}
+            </span>
+            <span className="font-mono text-[10.5px] px-1.5 py-0.5 rounded bg-red-100 text-red-900 shrink-0">
+              {formatDuration(elapsedSec)}
+            </span>
+          </div>
+
+          <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
-              onClick={onStopAndSend}
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-navy-900 text-white hover:bg-navy-800 font-semibold transition-colors"
+              onClick={onStop}
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-white border border-red-300 text-red-700 hover:bg-red-100 font-semibold transition-colors"
             >
-              <Send className="w-3 h-3" />
-              <span>{copy.sendNowBtn}</span>
+              <Square className="w-3 h-3 fill-current" />
+              <span>{copy.stopBtn}</span>
             </button>
-          )}
+            {(canSend || phase === "recording") && (
+              <button
+                type="button"
+                onClick={onStopAndSend}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-navy-900 text-white hover:bg-navy-800 font-semibold transition-colors"
+              >
+                <Send className="w-3 h-3" />
+                <span>{copy.sendNowBtn}</span>
+              </button>
+            )}
+          </div>
         </div>
+
+        {modelProgress !== null && (
+          <div className="flex items-center gap-2 text-[10.5px] text-red-700">
+            <span className="shrink-0">
+              {copy.loadingModelPrefix}: {modelProgress}%
+            </span>
+            <div className="flex-1 h-1.5 rounded-full bg-red-200 overflow-hidden">
+              <div
+                className="h-full bg-red-600 transition-all duration-200"
+                style={{ width: `${modelProgress}%` }}
+              />
+            </div>
+          </div>
+        )}
       </div>
     );
   }
 
   if (phase === "transcribing") {
     return (
-      <div className="px-3 py-2 rounded-lg bg-navy-50 border border-navy-200 flex items-center gap-2 text-[11px] font-semibold text-navy-900">
-        <Loader2 className="w-3.5 h-3.5 animate-spin text-navy-700" />
-        <span>{copy.transcribing}</span>
+      <div className="px-3 py-2 rounded-lg bg-navy-50 border border-navy-200 space-y-1.5 text-[11px] font-semibold text-navy-900">
+        <div className="flex items-center gap-2">
+          <Loader2 className="w-3.5 h-3.5 animate-spin text-navy-700 shrink-0" />
+          <span>
+            {modelProgress !== null
+              ? `${copy.loadingModelPrefix} (${modelProgress}%)...`
+              : copy.transcribing}
+          </span>
+        </div>
+        {modelProgress !== null && (
+          <div className="w-full h-1.5 rounded-full bg-navy-200 overflow-hidden">
+            <div
+              className="h-full bg-navy-800 transition-all duration-200"
+              style={{ width: `${modelProgress}%` }}
+            />
+          </div>
+        )}
       </div>
     );
   }
