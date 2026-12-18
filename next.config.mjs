@@ -8,6 +8,12 @@ const nextConfig = {
     if (isServer) {
       config.externals = config.externals || [];
       config.externals.push("node:sqlite");
+    } else {
+      config.resolve.fallback = {
+        ...config.resolve.fallback,
+        fs: false,
+        path: false,
+      };
     }
     return config;
   },

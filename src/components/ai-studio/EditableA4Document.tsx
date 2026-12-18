@@ -2,18 +2,42 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  AlignCenter,
+  AlignJustify,
+  AlignLeft,
+  AlignRight,
   ArrowDown,
   ArrowUp,
   Bold,
+  FileDown,
+  FileUp,
   Heading2,
   Italic,
   List,
+  ListOrdered,
+  Minus,
   Pilcrow,
   Plus,
+  Redo2,
+  Replace,
+  Search,
+  Strikethrough,
   Table2,
   Trash2,
+  Underline,
+  Undo2,
+  X,
 } from "lucide-react";
 import { AppLanguage } from "@/types/document";
+import {
+  A4_FONT_OPTIONS,
+  A4_FONT_SIZES,
+  A4_LINE_HEIGHTS,
+  A4FontFamilyId,
+  A4TextAlign,
+  A4TypographySettings,
+  getA4FontMeta,
+} from "@/lib/a4Typography";
 import { StudioSignatoryRow } from "./PaginatedA4Document";
 
 type EditableBlock =
@@ -33,13 +57,32 @@ type PageItem =
 const EDITOR_COPY: Record<
   AppLanguage,
   {
-    toolbarHint: string;
+    undoTitle: string;
+    redoTitle: string;
     boldTitle: string;
     italicTitle: string;
+    underlineTitle: string;
+    strikeTitle: string;
+    alignLeft: string;
+    alignCenter: string;
+    alignRight: string;
+    alignJustify: string;
+    fontLabel: string;
+    sizeLabel: string;
+    spacingLabel: string;
     addSection: string;
     addParagraph: string;
     addBullet: string;
+    addNumbered: string;
     addTable: string;
+    addDivider: string;
+    findBtn: string;
+    findPlaceholder: string;
+    replacePlaceholder: string;
+    replaceAllBtn: string;
+    replacedMsg: (count: number) => string;
+    exportWordBtn: string;
+    importWordBtn: string;
     addRow: string;
     addCol: string;
     moveUp: string;
@@ -49,6 +92,7 @@ const EDITOR_COPY: Record<
     newSectionText: string;
     newParagraphText: string;
     newBulletText: string;
+    newNumberedText: string;
     tableCol1: string;
     tableCol2: string;
     tableCol3: string;
@@ -58,17 +102,37 @@ const EDITOR_COPY: Record<
     posPlaceholder: string;
     orgPlaceholder: string;
     datePlaceholder: string;
+    toolbarHint: string;
     pageLabel: (n: number, total: number) => string;
   }
 > = {
   ru: {
-    toolbarHint: "Нажмите на любой текст на листе A4 для редактирования",
+    undoTitle: "Отменить (Ctrl+Z)",
+    redoTitle: "Повторить (Ctrl+Y)",
     boldTitle: "Жирный (Ctrl+B)",
     italicTitle: "Курсив (Ctrl+I)",
-    addSection: "+ Раздел",
-    addParagraph: "+ Абзац",
-    addBullet: "+ Пункт",
-    addTable: "+ Таблица",
+    underlineTitle: "Подчёркнутый (Ctrl+U)",
+    strikeTitle: "Зачёркнутый",
+    alignLeft: "По левому краю",
+    alignCenter: "По центру",
+    alignRight: "По правому краю",
+    alignJustify: "По ширине (ГОСТ)",
+    fontLabel: "Шрифт",
+    sizeLabel: "Размер",
+    spacingLabel: "Интервал",
+    addSection: "Раздел",
+    addParagraph: "Абзац",
+    addBullet: "Список",
+    addNumbered: "Нумер.",
+    addTable: "Таблица",
+    addDivider: "Линия",
+    findBtn: "Найти",
+    findPlaceholder: "Найти текст...",
+    replacePlaceholder: "Заменить на...",
+    replaceAllBtn: "Заменить все",
+    replacedMsg: (c) => `Заменено совпадений: ${c}`,
+    exportWordBtn: "Word (.docx)",
+    importWordBtn: "Открыть .docx",
     addRow: "+ Строка",
     addCol: "+ Столбец",
     moveUp: "Переместить выше",
@@ -78,6 +142,7 @@ const EDITOR_COPY: Record<
     newSectionText: "Новый раздел документа",
     newParagraphText: "Введите текст абзаца по нормам РК...",
     newBulletText: "Новый пункт перечня требований...",
+    newNumberedText: "Новый нумерованный пункт...",
     tableCol1: "Наименование показателя",
     tableCol2: "Нормативный документ",
     tableCol3: "Требование / Допуск",
@@ -87,16 +152,37 @@ const EDITOR_COPY: Record<
     posPlaceholder: "Должность",
     orgPlaceholder: "Организация",
     datePlaceholder: "«___» __________ 20__ г.",
+    toolbarHint:
+      "Режим Word A4: нажмите на любой текст для правки • Ctrl+Z отмена • экспорт/импорт .docx",
     pageLabel: (n, total) => `Стр. ${n} из ${total}`,
   },
   kz: {
-    toolbarHint: "Өңдеу үшін A4 парағындағы кез келген мәтінді басыңыз",
+    undoTitle: "Болдырмау (Ctrl+Z)",
+    redoTitle: "Қайталау (Ctrl+Y)",
     boldTitle: "Қалың (Ctrl+B)",
     italicTitle: "Көлбеу (Ctrl+I)",
-    addSection: "+ Бөлім",
-    addParagraph: "+ Абзац",
-    addBullet: "+ Тармақ",
-    addTable: "+ Кесте",
+    underlineTitle: "Асты сызылған (Ctrl+U)",
+    strikeTitle: "Сызылған",
+    alignLeft: "Сол жаққа",
+    alignCenter: "Ортаға",
+    alignRight: "Оң жаққа",
+    alignJustify: "Ені бойынша (МЕМСТ)",
+    fontLabel: "Қаріп",
+    sizeLabel: "Өлшем",
+    spacingLabel: "Аралық",
+    addSection: "Бөлім",
+    addParagraph: "Абзац",
+    addBullet: "Тізім",
+    addNumbered: "Нөмір.",
+    addTable: "Кесте",
+    addDivider: "Сызық",
+    findBtn: "Табу",
+    findPlaceholder: "Мәтінді табу...",
+    replacePlaceholder: "Ауыстыру...",
+    replaceAllBtn: "Барлығын ауыстыру",
+    replacedMsg: (c) => `Ауыстырылды: ${c}`,
+    exportWordBtn: "Word (.docx)",
+    importWordBtn: ".docx ашу",
     addRow: "+ Жол",
     addCol: "+ Баған",
     moveUp: "Жоғары жылжыту",
@@ -106,6 +192,7 @@ const EDITOR_COPY: Record<
     newSectionText: "Құжаттың жаңа бөлімі",
     newParagraphText: "ҚР нормалары бойынша мәтін енгізіңіз...",
     newBulletText: "Талаптар тізімінің жаңа тармағы...",
+    newNumberedText: "Жаңа нөмірленген тармақ...",
     tableCol1: "Көрсеткіш атауы",
     tableCol2: "Нормативтік құжат",
     tableCol3: "Талап / Рұқсат",
@@ -115,16 +202,37 @@ const EDITOR_COPY: Record<
     posPlaceholder: "Лауазымы",
     orgPlaceholder: "Ұйым",
     datePlaceholder: "«___» __________ 20__ ж.",
+    toolbarHint:
+      "Word A4 режимі: кез келген мәтінді басып өңдеңіз • Ctrl+Z болдырмау • .docx экспорт/импорт",
     pageLabel: (n, total) => `${n} / ${total} бет`,
   },
   en: {
-    toolbarHint: "Click any text directly on the A4 sheet to edit",
+    undoTitle: "Undo (Ctrl+Z)",
+    redoTitle: "Redo (Ctrl+Y)",
     boldTitle: "Bold (Ctrl+B)",
     italicTitle: "Italic (Ctrl+I)",
-    addSection: "+ Section",
-    addParagraph: "+ Paragraph",
-    addBullet: "+ Bullet",
-    addTable: "+ Table",
+    underlineTitle: "Underline (Ctrl+U)",
+    strikeTitle: "Strikethrough",
+    alignLeft: "Align left",
+    alignCenter: "Align center",
+    alignRight: "Align right",
+    alignJustify: "Justify",
+    fontLabel: "Font",
+    sizeLabel: "Size",
+    spacingLabel: "Spacing",
+    addSection: "Section",
+    addParagraph: "Paragraph",
+    addBullet: "Bullets",
+    addNumbered: "Numbered",
+    addTable: "Table",
+    addDivider: "Divider",
+    findBtn: "Find",
+    findPlaceholder: "Find text...",
+    replacePlaceholder: "Replace with...",
+    replaceAllBtn: "Replace All",
+    replacedMsg: (c) => `Replaced ${c} occurrence(s)`,
+    exportWordBtn: "Word (.docx)",
+    importWordBtn: "Open .docx",
     addRow: "+ Row",
     addCol: "+ Column",
     moveUp: "Move up",
@@ -134,6 +242,7 @@ const EDITOR_COPY: Record<
     newSectionText: "New Document Section",
     newParagraphText: "Enter paragraph text...",
     newBulletText: "New bullet requirement...",
+    newNumberedText: "New numbered item...",
     tableCol1: "Parameter",
     tableCol2: "Standard Reference",
     tableCol3: "Requirement / Tolerance",
@@ -143,6 +252,8 @@ const EDITOR_COPY: Record<
     posPlaceholder: "Position",
     orgPlaceholder: "Organization",
     datePlaceholder: "Date",
+    toolbarHint:
+      "Word A4 Mode: click any text on paper to edit • Ctrl+Z undo • .docx export & import",
     pageLabel: (n, total) => `Page ${n} of ${total}`,
   },
 };
@@ -156,10 +267,14 @@ function escapeHtml(str: string): string {
 }
 
 function markdownInlineToSafeHtml(md: string): string {
-  const escaped = escapeHtml(md);
+  const withPlaceholders = md
+    .replace(/<u>([^<]+)<\/u>/g, "%%U_OPEN%%$1%%U_CLOSE%%");
+  const escaped = escapeHtml(withPlaceholders);
   return escaped
+    .replace(/%%U_OPEN%%(.*?)%%U_CLOSE%%/g, "<u>$1</u>")
     .replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>")
-    .replace(/\*([^*\n]+)\*/g, "<em>$1</em>");
+    .replace(/\*([^*\n]+)\*/g, "<em>$1</em>")
+    .replace(/~~([^~\n]+)~~/g, "<s>$1</s>");
 }
 
 function domNodeToMarkdown(node: Node): string {
@@ -176,20 +291,18 @@ function domNodeToMarkdown(node: Node): string {
     inner += domNodeToMarkdown(child);
   });
 
-  if (tag === "STRONG" || tag === "B") {
+  const wrap = (open: string, close: string) => {
     const trimmed = inner.trim();
     if (!trimmed) return inner;
     const leading = inner.match(/^\s*/)?.[0] ?? "";
     const trailing = inner.match(/\s*$/)?.[0] ?? "";
-    return `${leading}**${trimmed}**${trailing}`;
-  }
-  if (tag === "EM" || tag === "I") {
-    const trimmed = inner.trim();
-    if (!trimmed) return inner;
-    const leading = inner.match(/^\s*/)?.[0] ?? "";
-    const trailing = inner.match(/\s*$/)?.[0] ?? "";
-    return `${leading}*${trimmed}*${trailing}`;
-  }
+    return `${leading}${open}${trimmed}${close}${trailing}`;
+  };
+
+  if (tag === "STRONG" || tag === "B") return wrap("**", "**");
+  if (tag === "EM" || tag === "I") return wrap("*", "*");
+  if (tag === "U") return wrap("<u>", "</u>");
+  if (tag === "S" || tag === "STRIKE" || tag === "DEL") return wrap("~~", "~~");
   return inner;
 }
 
@@ -341,6 +454,7 @@ function serializeBlocksToMarkdown(blocks: EditableBlock[]): string {
 interface RichInlineEditableProps {
   value: string;
   className?: string;
+  style?: React.CSSProperties;
   placeholder?: string;
   onFocus?: () => void;
   onChange: (nextMd: string) => void;
@@ -350,6 +464,7 @@ interface RichInlineEditableProps {
 function RichInlineEditable({
   value,
   className = "",
+  style,
   placeholder = "",
   onFocus,
   onChange,
@@ -392,6 +507,7 @@ function RichInlineEditable({
       suppressContentEditableWarning
       spellCheck
       data-placeholder={placeholder}
+      style={style}
       onFocus={() => {
         focusedRef.current = true;
         onFocus?.();
@@ -423,10 +539,15 @@ interface EditableA4DocumentProps {
   content: string;
   signatories: StudioSignatoryRow[];
   language: AppLanguage;
+  typography: A4TypographySettings;
+  onTypographyChange: (next: A4TypographySettings) => void;
   previewZoom: number;
   onZoomChange: (nextZoom: number) => void;
   onContentChange: (nextContent: string) => void;
   onSignatoryChange: (id: string, patch: Partial<StudioSignatoryRow>) => void;
+  onExportWord: () => void;
+  onImportWord: (file: File) => void;
+  exportingWord?: boolean;
   onPageCountChange?: (count: number) => void;
 }
 
@@ -434,20 +555,96 @@ export function EditableA4Document({
   content,
   signatories,
   language,
+  typography,
+  onTypographyChange,
   previewZoom,
   onZoomChange,
   onContentChange,
   onSignatoryChange,
+  onExportWord,
+  onImportWord,
+  exportingWord = false,
   onPageCountChange,
 }: EditableA4DocumentProps) {
   const tr = EDITOR_COPY[language];
+  const fontMeta = getA4FontMeta(typography.fontFamily);
   const measureRef = useRef<HTMLDivElement>(null);
   const rulerRef = useRef<HTMLDivElement>(null);
+  const importInputRef = useRef<HTMLInputElement>(null);
 
   const [selectedContentIdx, setSelectedContentIdx] = useState<number | null>(
     null
   );
   const [layoutVersion, setLayoutVersion] = useState(0);
+
+  // Word-style multi-step Undo / Redo stack
+  const [undoStack, setUndoStack] = useState<string[]>([]);
+  const [redoStack, setRedoStack] = useState<string[]>([]);
+  const snapshotBeforeFocusRef = useRef<string | null>(null);
+
+  // Find & Replace bar
+  const [findOpen, setFindOpen] = useState(false);
+  const [findQuery, setFindQuery] = useState("");
+  const [replaceValue, setReplaceValue] = useState("");
+  const [replaceNotice, setReplaceNotice] = useState<string | null>(null);
+
+  const pushUndoSnapshot = useCallback((snapshot: string) => {
+    setUndoStack((prev) => {
+      if (prev[prev.length - 1] === snapshot) return prev;
+      return [...prev.slice(-39), snapshot];
+    });
+    setRedoStack([]);
+  }, []);
+
+  const handleUndo = useCallback(() => {
+    if (undoStack.length === 0) return;
+    const previous = undoStack[undoStack.length - 1];
+    setUndoStack((prev) => prev.slice(0, -1));
+    setRedoStack((prev) => [...prev.slice(-39), content]);
+    onContentChange(previous);
+    setLayoutVersion((v) => v + 1);
+  }, [content, onContentChange, undoStack]);
+
+  const handleRedo = useCallback(() => {
+    if (redoStack.length === 0) return;
+    const next = redoStack[redoStack.length - 1];
+    setRedoStack((prev) => prev.slice(0, -1));
+    setUndoStack((prev) => [...prev.slice(-39), content]);
+    onContentChange(next);
+    setLayoutVersion((v) => v + 1);
+  }, [content, onContentChange, redoStack]);
+
+  // Global Word keyboard shortcuts (Ctrl+Z, Ctrl+Y, Ctrl+Shift+Z, Ctrl+F)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const mod = e.ctrlKey || e.metaKey;
+      if (!mod) return;
+      const key = e.key.toLowerCase();
+
+      if (key === "z" && !e.shiftKey) {
+        const activeTag = document.activeElement?.tagName.toLowerCase();
+        if (activeTag !== "input" && activeTag !== "textarea") {
+          if (undoStack.length > 0) {
+            e.preventDefault();
+            handleUndo();
+          }
+        }
+      } else if (key === "y" || (key === "z" && e.shiftKey)) {
+        const activeTag = document.activeElement?.tagName.toLowerCase();
+        if (activeTag !== "input" && activeTag !== "textarea") {
+          if (redoStack.length > 0) {
+            e.preventDefault();
+            handleRedo();
+          }
+        }
+      } else if (key === "f") {
+        e.preventDefault();
+        setFindOpen(true);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [handleRedo, handleUndo, redoStack.length, undoStack.length]);
 
   const contentBlocks = useMemo(
     () => parseContentBlocks(content, signatories.length > 0),
@@ -478,12 +675,11 @@ export function EditableA4Document({
     return items;
   }, [contentBlocks, signatories, tr.sigHeading]);
 
-  // Keep page breaks stable while typing; recompute when structure or blur triggers layoutVersion
   const [pageRanges, setPageRanges] = useState<Array<[number, number]>>(() =>
     pageItems.length > 0 ? [[0, pageItems.length]] : []
   );
 
-  const itemCountKey = `${contentBlocks.length}-${signatories.length}-${layoutVersion}`;
+  const itemCountKey = `${contentBlocks.length}-${signatories.length}-${layoutVersion}-${typography.fontFamily}-${typography.fontSizePt}-${typography.lineHeight}`;
 
   useEffect(() => {
     const measureEl = measureRef.current;
@@ -541,27 +737,48 @@ export function EditableA4Document({
 
     setPageRanges(ranges);
     onPageCountChange?.(ranges.length);
-    // Re-paginate when item count, language, or explicit blur/structural change fires
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [itemCountKey, language]);
 
   const commitBlocks = useCallback(
-    (nextBlocks: EditableBlock[], triggerRepaginate = false) => {
+    (
+      nextBlocks: EditableBlock[],
+      options?: { repaginate?: boolean; recordUndo?: boolean }
+    ) => {
+      if (options?.recordUndo) {
+        pushUndoSnapshot(content);
+      }
       onContentChange(serializeBlocksToMarkdown(nextBlocks));
-      if (triggerRepaginate) {
+      if (options?.repaginate) {
         setLayoutVersion((v) => v + 1);
       }
     },
-    [onContentChange]
+    [content, onContentChange, pushUndoSnapshot]
   );
 
   const updateBlock = useCallback(
     (idx: number, updater: (b: EditableBlock) => EditableBlock) => {
       const next = contentBlocks.map((b, i) => (i === idx ? updater(b) : b));
-      commitBlocks(next, false);
+      commitBlocks(next, { repaginate: false, recordUndo: false });
     },
     [commitBlocks, contentBlocks]
   );
+
+  const handleBlockFocus = (idx: number) => {
+    setSelectedContentIdx(idx);
+    snapshotBeforeFocusRef.current = content;
+  };
+
+  const handleBlockBlurCommit = () => {
+    if (
+      snapshotBeforeFocusRef.current !== null &&
+      snapshotBeforeFocusRef.current !== content
+    ) {
+      pushUndoSnapshot(snapshotBeforeFocusRef.current);
+    }
+    snapshotBeforeFocusRef.current = null;
+    setLayoutVersion((v) => v + 1);
+  };
 
   const insertBlock = (newBlock: EditableBlock) => {
     const insertAt =
@@ -574,7 +791,7 @@ export function EditableA4Document({
       ...contentBlocks.slice(insertAt),
     ];
     setSelectedContentIdx(insertAt);
-    commitBlocks(next, true);
+    commitBlocks(next, { repaginate: true, recordUndo: true });
   };
 
   const moveBlock = (idx: number, delta: -1 | 1) => {
@@ -584,13 +801,13 @@ export function EditableA4Document({
     const [moved] = next.splice(idx, 1);
     next.splice(target, 0, moved);
     setSelectedContentIdx(target);
-    commitBlocks(next, true);
+    commitBlocks(next, { repaginate: true, recordUndo: true });
   };
 
   const deleteBlock = (idx: number) => {
     const next = contentBlocks.filter((_, i) => i !== idx);
     setSelectedContentIdx(null);
-    commitBlocks(next, true);
+    commitBlocks(next, { repaginate: true, recordUndo: true });
   };
 
   const addTableRow = (idx: number) => {
@@ -602,7 +819,7 @@ export function EditableA4Document({
         ? { ...b, rows: [...b.rows, emptyRow] }
         : b
     );
-    commitBlocks(next, true);
+    commitBlocks(next, { repaginate: true, recordUndo: true });
   };
 
   const addTableColumn = (idx: number) => {
@@ -612,12 +829,12 @@ export function EditableA4Document({
       i === idx && b.kind === "table"
         ? {
             ...b,
-            headers: [...b.headers, `${tr.tableCol3}`],
+            headers: [...b.headers, tr.tableCol3],
             rows: b.rows.map((r) => [...r, "—"]),
           }
         : b
     );
-    commitBlocks(next, true);
+    commitBlocks(next, { repaginate: true, recordUndo: true });
   };
 
   const deleteTableRow = (idx: number, rowIdx: number) => {
@@ -628,11 +845,30 @@ export function EditableA4Document({
         ? { ...b, rows: b.rows.filter((_, r) => r !== rowIdx) }
         : b
     );
-    commitBlocks(next, true);
+    commitBlocks(next, { repaginate: true, recordUndo: true });
   };
 
-  const applyFormatCommand = (cmd: "bold" | "italic") => {
+  const applyFormatCommand = (
+    cmd: "bold" | "italic" | "underline" | "strikeThrough"
+  ) => {
     document.execCommand(cmd);
+  };
+
+  const handleReplaceAll = () => {
+    const query = findQuery.trim();
+    if (!query) return;
+    const escaped = query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const rx = new RegExp(escaped, "gi");
+    const matches = content.match(rx);
+    if (!matches || matches.length === 0) {
+      setReplaceNotice(tr.replacedMsg(0));
+      return;
+    }
+    pushUndoSnapshot(content);
+    const updated = content.replace(rx, replaceValue);
+    onContentChange(updated);
+    setLayoutVersion((v) => v + 1);
+    setReplaceNotice(tr.replacedMsg(matches.length));
   };
 
   const resolvedPages = useMemo(() => {
@@ -640,38 +876,228 @@ export function EditableA4Document({
       return pageItems.length > 0 ? [pageItems] : [];
     }
     return pageRanges
-      .map(([start, end]) => pageItems.slice(start, Math.min(end, pageItems.length)))
+      .map(([start, end]) =>
+        pageItems.slice(start, Math.min(end, pageItems.length))
+      )
       .filter((p) => p.length > 0);
   }, [pageItems, pageRanges]);
 
   const totalPages = resolvedPages.length;
+  const h1SizePt = typography.fontSizePt + 2;
+  const h2SizePt = typography.fontSizePt + 0.5;
+  const tableSizePt = Math.max(9, typography.fontSizePt - 2);
 
   return (
     <div className="bg-graphite-200/75 rounded-xl border border-graphite-300 overflow-hidden">
-      {/* Sticky Word-Style A4 Editor Toolbar */}
-      <div className="px-3.5 py-2 bg-navy-950 text-white flex flex-wrap items-center justify-between gap-2 text-[11px]">
+      {/* Hidden Word (.docx) File Picker */}
+      <input
+        ref={importInputRef}
+        type="file"
+        accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        className="hidden"
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          if (file) {
+            pushUndoSnapshot(content);
+            onImportWord(file);
+            e.target.value = "";
+          }
+        }}
+      />
+
+      {/* ROW 1: Microsoft Word Ribbon — Undo/Redo, Font, Size, Spacing, Formatting, Alignment */}
+      <div className="px-3 py-2 bg-navy-950 text-white flex flex-wrap items-center justify-between gap-2 text-[11px] border-b border-white/10">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {/* Undo / Redo */}
+          <div className="inline-flex items-center gap-0.5 bg-white/10 rounded-md p-0.5">
+            <button
+              type="button"
+              onClick={handleUndo}
+              disabled={undoStack.length === 0}
+              title={tr.undoTitle}
+              className="p-1 rounded hover:bg-white/20 disabled:opacity-35 transition-colors"
+            >
+              <Undo2 className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={handleRedo}
+              disabled={redoStack.length === 0}
+              title={tr.redoTitle}
+              className="p-1 rounded hover:bg-white/20 disabled:opacity-35 transition-colors"
+            >
+              <Redo2 className="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          {/* Font Family */}
+          <select
+            aria-label={tr.fontLabel}
+            title={tr.fontLabel}
+            value={typography.fontFamily}
+            onChange={(e) =>
+              onTypographyChange({
+                ...typography,
+                fontFamily: e.target.value as A4FontFamilyId,
+              })
+            }
+            className="px-2 py-1 rounded-md bg-white/10 hover:bg-white/15 border border-white/15 text-[11px] text-white focus:outline-none cursor-pointer"
+          >
+            {A4_FONT_OPTIONS.map((f) => (
+              <option key={f.id} value={f.id} className="text-navy-950 bg-white">
+                {f.label}
+              </option>
+            ))}
+          </select>
+
+          {/* Font Size */}
+          <select
+            aria-label={tr.sizeLabel}
+            title={tr.sizeLabel}
+            value={typography.fontSizePt}
+            onChange={(e) =>
+              onTypographyChange({
+                ...typography,
+                fontSizePt: Number(e.target.value),
+              })
+            }
+            className="px-1.5 py-1 rounded-md bg-white/10 hover:bg-white/15 border border-white/15 text-[11px] font-mono text-white focus:outline-none cursor-pointer"
+          >
+            {A4_FONT_SIZES.map((sz) => (
+              <option key={sz} value={sz} className="text-navy-950 bg-white">
+                {sz} pt
+              </option>
+            ))}
+          </select>
+
+          {/* Line Height */}
+          <select
+            aria-label={tr.spacingLabel}
+            title={tr.spacingLabel}
+            value={typography.lineHeight}
+            onChange={(e) =>
+              onTypographyChange({
+                ...typography,
+                lineHeight: Number(e.target.value),
+              })
+            }
+            className="px-1.5 py-1 rounded-md bg-white/10 hover:bg-white/15 border border-white/15 text-[11px] font-mono text-white focus:outline-none cursor-pointer"
+          >
+            {A4_LINE_HEIGHTS.map((lh) => (
+              <option key={lh} value={lh} className="text-navy-950 bg-white">
+                ↕ {lh}
+              </option>
+            ))}
+          </select>
+
+          {/* B / I / U / S */}
+          <div className="inline-flex items-center gap-0.5 bg-white/10 rounded-md p-0.5">
+            <button
+              type="button"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => applyFormatCommand("bold")}
+              title={tr.boldTitle}
+              className="p-1 rounded hover:bg-white/20 transition-colors"
+            >
+              <Bold className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => applyFormatCommand("italic")}
+              title={tr.italicTitle}
+              className="p-1 rounded hover:bg-white/20 transition-colors"
+            >
+              <Italic className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => applyFormatCommand("underline")}
+              title={tr.underlineTitle}
+              className="p-1 rounded hover:bg-white/20 transition-colors"
+            >
+              <Underline className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => applyFormatCommand("strikeThrough")}
+              title={tr.strikeTitle}
+              className="p-1 rounded hover:bg-white/20 transition-colors"
+            >
+              <Strikethrough className="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          {/* Alignment */}
+          <div className="inline-flex items-center gap-0.5 bg-white/10 rounded-md p-0.5">
+            {(
+              [
+                { id: "left", icon: AlignLeft, title: tr.alignLeft },
+                { id: "center", icon: AlignCenter, title: tr.alignCenter },
+                { id: "right", icon: AlignRight, title: tr.alignRight },
+                { id: "justify", icon: AlignJustify, title: tr.alignJustify },
+              ] as Array<{
+                id: A4TextAlign;
+                icon: React.ComponentType<{ className?: string }>;
+                title: string;
+              }>
+            ).map((opt) => {
+              const Icon = opt.icon;
+              const active = typography.textAlign === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() =>
+                    onTypographyChange({ ...typography, textAlign: opt.id })
+                  }
+                  title={opt.title}
+                  className={`p-1 rounded transition-colors ${
+                    active ? "bg-sky-500 text-white" : "hover:bg-white/20"
+                  }`}
+                >
+                  <Icon className="w-3.5 h-3.5" />
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Zoom */}
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={() =>
+              onZoomChange(
+                Math.max(0.55, Number((previewZoom - 0.1).toFixed(2)))
+              )
+            }
+            className="px-1.5 py-0.5 rounded bg-white/10 hover:bg-white/20 font-mono"
+          >
+            −
+          </button>
+          <span className="font-mono w-10 text-center">
+            {Math.round(previewZoom * 100)}%
+          </span>
+          <button
+            type="button"
+            onClick={() =>
+              onZoomChange(
+                Math.min(1.0, Number((previewZoom + 0.1).toFixed(2)))
+              )
+            }
+            className="px-1.5 py-0.5 rounded bg-white/10 hover:bg-white/20 font-mono"
+          >
+            +
+          </button>
+        </div>
+      </div>
+
+      {/* ROW 2: Insert Blocks + Find/Replace + Microsoft Word (.docx) Export & Import */}
+      <div className="px-3 py-1.5 bg-navy-900 text-white flex flex-wrap items-center justify-between gap-2 text-[11px]">
         <div className="flex flex-wrap items-center gap-1">
-          <button
-            type="button"
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={() => applyFormatCommand("bold")}
-            title={tr.boldTitle}
-            className="p-1.5 rounded bg-white/10 hover:bg-white/20 text-white transition-colors"
-          >
-            <Bold className="w-3.5 h-3.5" />
-          </button>
-          <button
-            type="button"
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={() => applyFormatCommand("italic")}
-            title={tr.italicTitle}
-            className="p-1.5 rounded bg-white/10 hover:bg-white/20 text-white transition-colors"
-          >
-            <Italic className="w-3.5 h-3.5" />
-          </button>
-
-          <span className="w-px h-4 bg-white/20 mx-1" />
-
           <button
             type="button"
             onClick={() =>
@@ -681,7 +1107,7 @@ export function EditableA4Document({
                 text: tr.newSectionText,
               })
             }
-            className="inline-flex items-center gap-1 px-2 py-1 rounded bg-white/10 hover:bg-white/20 font-semibold transition-colors"
+            className="inline-flex items-center gap-1 px-2 py-1 rounded bg-white/10 hover:bg-white/20 font-medium transition-colors"
           >
             <Heading2 className="w-3.5 h-3.5 text-sky-300" />
             <span>{tr.addSection}</span>
@@ -696,7 +1122,7 @@ export function EditableA4Document({
                 text: tr.newParagraphText,
               })
             }
-            className="inline-flex items-center gap-1 px-2 py-1 rounded bg-white/10 hover:bg-white/20 font-semibold transition-colors"
+            className="inline-flex items-center gap-1 px-2 py-1 rounded bg-white/10 hover:bg-white/20 font-medium transition-colors"
           >
             <Pilcrow className="w-3.5 h-3.5 text-sky-300" />
             <span>{tr.addParagraph}</span>
@@ -711,10 +1137,26 @@ export function EditableA4Document({
                 text: tr.newBulletText,
               })
             }
-            className="inline-flex items-center gap-1 px-2 py-1 rounded bg-white/10 hover:bg-white/20 font-semibold transition-colors"
+            className="inline-flex items-center gap-1 px-2 py-1 rounded bg-white/10 hover:bg-white/20 font-medium transition-colors"
           >
             <List className="w-3.5 h-3.5 text-sky-300" />
             <span>{tr.addBullet}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() =>
+              insertBlock({
+                id: `eb-${Date.now()}`,
+                kind: "numbered",
+                num: "1.",
+                text: tr.newNumberedText,
+              })
+            }
+            className="inline-flex items-center gap-1 px-2 py-1 rounded bg-white/10 hover:bg-white/20 font-medium transition-colors"
+          >
+            <ListOrdered className="w-3.5 h-3.5 text-sky-300" />
+            <span>{tr.addNumbered}</span>
           </button>
 
           <button
@@ -730,47 +1172,115 @@ export function EditableA4Document({
                 ],
               })
             }
-            className="inline-flex items-center gap-1 px-2 py-1 rounded bg-white/10 hover:bg-white/20 font-semibold transition-colors"
+            className="inline-flex items-center gap-1 px-2 py-1 rounded bg-white/10 hover:bg-white/20 font-medium transition-colors"
           >
             <Table2 className="w-3.5 h-3.5 text-sky-300" />
             <span>{tr.addTable}</span>
           </button>
+
+          <button
+            type="button"
+            onClick={() =>
+              insertBlock({
+                id: `eb-${Date.now()}`,
+                kind: "hr",
+              })
+            }
+            className="inline-flex items-center gap-1 px-2 py-1 rounded bg-white/10 hover:bg-white/20 font-medium transition-colors"
+          >
+            <Minus className="w-3.5 h-3.5 text-sky-300" />
+            <span>{tr.addDivider}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setFindOpen((prev) => !prev);
+              setReplaceNotice(null);
+            }}
+            className={`inline-flex items-center gap-1 px-2 py-1 rounded font-medium transition-colors ${
+              findOpen
+                ? "bg-sky-500 text-white"
+                : "bg-white/10 hover:bg-white/20"
+            }`}
+          >
+            <Search className="w-3.5 h-3.5" />
+            <span>{tr.findBtn}</span>
+          </button>
         </div>
 
+        {/* Native Microsoft Word (.docx) Actions */}
         <div className="flex items-center gap-1.5">
           <button
             type="button"
-            onClick={() =>
-              onZoomChange(Math.max(0.55, Number((previewZoom - 0.1).toFixed(2))))
-            }
-            className="px-1.5 py-0.5 rounded bg-white/10 hover:bg-white/20 font-mono"
+            onClick={() => importInputRef.current?.click()}
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-white/10 hover:bg-white/20 text-sky-100 font-semibold transition-colors"
           >
-            −
+            <FileUp className="w-3.5 h-3.5 text-sky-300" />
+            <span>{tr.importWordBtn}</span>
           </button>
-          <span className="font-mono w-10 text-center">
-            {Math.round(previewZoom * 100)}%
-          </span>
           <button
             type="button"
-            onClick={() =>
-              onZoomChange(Math.min(1.0, Number((previewZoom + 0.1).toFixed(2))))
-            }
-            className="px-1.5 py-0.5 rounded bg-white/10 hover:bg-white/20 font-mono"
+            disabled={exportingWord}
+            onClick={onExportWord}
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-[#2B579A] hover:bg-[#1E447E] text-white font-semibold shadow-sm transition-colors disabled:opacity-50"
           >
-            +
+            <FileDown className="w-3.5 h-3.5" />
+            <span>{tr.exportWordBtn}</span>
           </button>
         </div>
       </div>
 
-      {/* Subtle hint bar */}
-      <div className="px-4 py-1.5 bg-sky-50 border-b border-sky-200 text-[11px] text-sky-900 flex items-center justify-between gap-2">
+      {/* Find & Replace Drawer */}
+      {findOpen && (
+        <div className="px-3.5 py-2 bg-white border-b border-graphite-200 flex flex-wrap items-center gap-2 text-xs">
+          <input
+            type="text"
+            value={findQuery}
+            onChange={(e) => setFindQuery(e.target.value)}
+            placeholder={tr.findPlaceholder}
+            className="px-2.5 py-1 rounded-md border border-graphite-300 text-xs w-44 focus:outline-none focus:ring-1 focus:ring-navy-700"
+          />
+          <input
+            type="text"
+            value={replaceValue}
+            onChange={(e) => setReplaceValue(e.target.value)}
+            placeholder={tr.replacePlaceholder}
+            className="px-2.5 py-1 rounded-md border border-graphite-300 text-xs w-44 focus:outline-none focus:ring-1 focus:ring-navy-700"
+          />
+          <button
+            type="button"
+            onClick={handleReplaceAll}
+            className="inline-flex items-center gap-1 px-3 py-1 rounded-md bg-navy-900 text-white text-xs font-semibold hover:bg-navy-800"
+          >
+            <Replace className="w-3.5 h-3.5" />
+            <span>{tr.replaceAllBtn}</span>
+          </button>
+          {replaceNotice && (
+            <span className="text-[11px] font-semibold text-emerald-700">
+              {replaceNotice}
+            </span>
+          )}
+          <button
+            type="button"
+            onClick={() => setFindOpen(false)}
+            className="ml-auto p-1 rounded text-graphite-400 hover:text-graphite-700"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
+      {/* Subtle status hint bar */}
+      <div className="px-4 py-1.5 bg-sky-50 border-b border-sky-200 text-[11px] text-sky-900 flex flex-wrap items-center justify-between gap-2">
         <span>{tr.toolbarHint}</span>
         <span className="font-semibold text-sky-800">
-          WYSIWYG • ГОСТ A4 (Times New Roman 12pt)
+          {fontMeta.wordFontName} • {typography.fontSizePt}pt • ↕{" "}
+          {typography.lineHeight}
         </span>
       </div>
 
-      {/* Hidden exact-width measurement container for pagination */}
+      {/* Hidden exact-width measurement container */}
       <div
         aria-hidden="true"
         className="fixed -left-[99999px] top-0 pointer-events-none opacity-0"
@@ -780,7 +1290,7 @@ export function EditableA4Document({
           ref={measureRef}
           style={{
             width: "170mm",
-            fontFamily: '"Times New Roman", Times, Georgia, serif',
+            fontFamily: fontMeta.cssFamily,
             color: "#000000",
           }}
         >
@@ -788,7 +1298,10 @@ export function EditableA4Document({
             if (item.kind === "sig_heading") {
               return (
                 <div key={`m-sh-${idx}`} className="pt-3.5 pb-2">
-                  <h2 className="text-[12.5pt] font-bold leading-[1.35]">
+                  <h2
+                    className="font-bold leading-[1.35]"
+                    style={{ fontSize: `${h2SizePt}pt` }}
+                  >
                     {item.text}
                   </h2>
                   <div className="h-[1px] bg-black/25 mt-1.5" />
@@ -807,7 +1320,8 @@ export function EditableA4Document({
               return (
                 <div
                   key={`m-${idx}`}
-                  className="text-[14pt] font-bold text-center uppercase pb-3 leading-[1.3]"
+                  className="font-bold text-center uppercase pb-3 leading-[1.3]"
+                  style={{ fontSize: `${h1SizePt}pt` }}
                 >
                   {b.text}
                 </div>
@@ -816,7 +1330,10 @@ export function EditableA4Document({
             if (b.kind === "h2") {
               return (
                 <div key={`m-${idx}`} className="pt-3.5 pb-2">
-                  <div className="text-[12.5pt] font-bold leading-[1.35]">
+                  <div
+                    className="font-bold leading-[1.35]"
+                    style={{ fontSize: `${h2SizePt}pt` }}
+                  >
                     {b.text}
                   </div>
                   <div className="h-[1px] mt-1.5" />
@@ -829,7 +1346,10 @@ export function EditableA4Document({
             if (b.kind === "table") {
               return (
                 <div key={`m-${idx}`} className="py-2">
-                  <table className="w-full border-collapse text-[10pt] leading-[1.35]">
+                  <table
+                    className="w-full border-collapse leading-[1.35]"
+                    style={{ fontSize: `${tableSizePt}pt` }}
+                  >
                     <thead>
                       <tr>
                         {b.headers.map((h, i) => (
@@ -857,7 +1377,11 @@ export function EditableA4Document({
             return (
               <div
                 key={`m-${idx}`}
-                className="text-[12pt] leading-[1.45] pb-2"
+                className="pb-2"
+                style={{
+                  fontSize: `${typography.fontSizePt}pt`,
+                  lineHeight: typography.lineHeight,
+                }}
               >
                 {b.text}
               </div>
@@ -867,7 +1391,7 @@ export function EditableA4Document({
       </div>
 
       {/* Scrollable Editable A4 Sheets */}
-      <div className="p-4 sm:p-6 overflow-auto max-h-[calc(100vh-240px)]">
+      <div className="p-4 sm:p-6 overflow-auto max-h-[calc(100vh-250px)]">
         <div
           className="mx-auto origin-top transition-transform space-y-6"
           style={{
@@ -883,7 +1407,7 @@ export function EditableA4Document({
                 width: "210mm",
                 minHeight: "297mm",
                 padding: "20mm 15mm 22mm 25mm",
-                fontFamily: '"Times New Roman", Times, Georgia, serif',
+                fontFamily: fontMeta.cssFamily,
               }}
             >
               <div>
@@ -896,7 +1420,10 @@ export function EditableA4Document({
                         key={`sh-${pageIdx}-${localIdx}`}
                         className={`${isFirst ? "pt-0" : "pt-3.5"} pb-2`}
                       >
-                        <h2 className="text-[12.5pt] font-bold leading-[1.35] text-black">
+                        <h2
+                          className="font-bold leading-[1.35] text-black"
+                          style={{ fontSize: `${h2SizePt}pt` }}
+                        >
                           {item.text}
                         </h2>
                         <div className="h-[1px] bg-black/25 mt-1.5" />
@@ -1030,14 +1557,15 @@ export function EditableA4Document({
                         {BlockActionPills}
                         <RichInlineEditable
                           value={block.text}
-                          onFocus={() => setSelectedContentIdx(contentIdx)}
+                          onFocus={() => handleBlockFocus(contentIdx)}
                           onChange={(nextText) =>
                             updateBlock(contentIdx, (b) =>
                               b.kind === "h1" ? { ...b, text: nextText } : b
                             )
                           }
-                          onBlurCommit={() => setLayoutVersion((v) => v + 1)}
-                          className="text-[14pt] font-bold text-center uppercase tracking-wide leading-[1.3] pb-3"
+                          onBlurCommit={handleBlockBlurCommit}
+                          style={{ fontSize: `${h1SizePt}pt` }}
+                          className="font-bold text-center uppercase tracking-wide leading-[1.3] pb-3"
                         />
                       </div>
                     );
@@ -1054,14 +1582,15 @@ export function EditableA4Document({
                         {BlockActionPills}
                         <RichInlineEditable
                           value={block.text}
-                          onFocus={() => setSelectedContentIdx(contentIdx)}
+                          onFocus={() => handleBlockFocus(contentIdx)}
                           onChange={(nextText) =>
                             updateBlock(contentIdx, (b) =>
                               b.kind === "h2" ? { ...b, text: nextText } : b
                             )
                           }
-                          onBlurCommit={() => setLayoutVersion((v) => v + 1)}
-                          className="text-[12.5pt] font-bold leading-[1.35] text-black"
+                          onBlurCommit={handleBlockBlurCommit}
+                          style={{ fontSize: `${h2SizePt}pt` }}
+                          className="font-bold leading-[1.35] text-black"
                         />
                         <div className="h-[1px] bg-black/25 mt-1.5" />
                       </div>
@@ -1081,20 +1610,25 @@ export function EditableA4Document({
                     return (
                       <div
                         key={block.id}
-                        className="group relative flex items-start gap-2.5 pl-3 pb-1.5 text-[12pt] leading-[1.45]"
+                        className="group relative flex items-start gap-2.5 pl-3 pb-1.5"
+                        style={{
+                          fontSize: `${typography.fontSizePt}pt`,
+                          lineHeight: typography.lineHeight,
+                        }}
                       >
                         {BlockActionPills}
                         <span className="shrink-0 select-none font-bold">•</span>
                         <RichInlineEditable
                           value={block.text}
-                          onFocus={() => setSelectedContentIdx(contentIdx)}
+                          onFocus={() => handleBlockFocus(contentIdx)}
                           onChange={(nextText) =>
                             updateBlock(contentIdx, (b) =>
                               b.kind === "bullet" ? { ...b, text: nextText } : b
                             )
                           }
-                          onBlurCommit={() => setLayoutVersion((v) => v + 1)}
-                          className="flex-1 text-justify"
+                          onBlurCommit={handleBlockBlurCommit}
+                          style={{ textAlign: typography.textAlign }}
+                          className="flex-1"
                         />
                       </div>
                     );
@@ -1104,13 +1638,17 @@ export function EditableA4Document({
                     return (
                       <div
                         key={block.id}
-                        className="group relative flex items-start gap-2 pl-2 pb-1.5 text-[12pt] leading-[1.45]"
+                        className="group relative flex items-start gap-2 pl-2 pb-1.5"
+                        style={{
+                          fontSize: `${typography.fontSizePt}pt`,
+                          lineHeight: typography.lineHeight,
+                        }}
                       >
                         {BlockActionPills}
                         <span className="shrink-0 font-bold">{block.num}</span>
                         <RichInlineEditable
                           value={block.text}
-                          onFocus={() => setSelectedContentIdx(contentIdx)}
+                          onFocus={() => handleBlockFocus(contentIdx)}
                           onChange={(nextText) =>
                             updateBlock(contentIdx, (b) =>
                               b.kind === "numbered"
@@ -1118,8 +1656,9 @@ export function EditableA4Document({
                                 : b
                             )
                           }
-                          onBlurCommit={() => setLayoutVersion((v) => v + 1)}
-                          className="flex-1 text-justify"
+                          onBlurCommit={handleBlockBlurCommit}
+                          style={{ textAlign: typography.textAlign }}
+                          className="flex-1"
                         />
                       </div>
                     );
@@ -1131,7 +1670,7 @@ export function EditableA4Document({
                         {BlockActionPills}
                         <RichInlineEditable
                           value={block.text}
-                          onFocus={() => setSelectedContentIdx(contentIdx)}
+                          onFocus={() => handleBlockFocus(contentIdx)}
                           onChange={(nextText) =>
                             updateBlock(contentIdx, (b) =>
                               b.kind === "paragraph"
@@ -1139,8 +1678,12 @@ export function EditableA4Document({
                                 : b
                             )
                           }
-                          onBlurCommit={() => setLayoutVersion((v) => v + 1)}
-                          className="text-[12pt] leading-[1.45] text-justify"
+                          onBlurCommit={handleBlockBlurCommit}
+                          style={{
+                            fontSize: `${typography.fontSizePt}pt`,
+                            lineHeight: typography.lineHeight,
+                            textAlign: typography.textAlign,
+                          }}
                         />
                       </div>
                     );
@@ -1150,7 +1693,10 @@ export function EditableA4Document({
                   return (
                     <div key={block.id} className="group relative py-2">
                       {BlockActionPills}
-                      <table className="w-full border-collapse border border-black/50 text-[10pt] leading-[1.35]">
+                      <table
+                        className="w-full border-collapse border border-black/50 leading-[1.35]"
+                        style={{ fontSize: `${tableSizePt}pt` }}
+                      >
                         <thead>
                           <tr className="bg-slate-100">
                             {block.headers.map((cell, cIdx) => (
@@ -1160,9 +1706,7 @@ export function EditableA4Document({
                               >
                                 <RichInlineEditable
                                   value={cell}
-                                  onFocus={() =>
-                                    setSelectedContentIdx(contentIdx)
-                                  }
+                                  onFocus={() => handleBlockFocus(contentIdx)}
                                   onChange={(nextText) =>
                                     updateBlock(contentIdx, (b) => {
                                       if (b.kind !== "table") return b;
@@ -1171,9 +1715,7 @@ export function EditableA4Document({
                                       return { ...b, headers: nextHeaders };
                                     })
                                   }
-                                  onBlurCommit={() =>
-                                    setLayoutVersion((v) => v + 1)
-                                  }
+                                  onBlurCommit={handleBlockBlurCommit}
                                 />
                               </th>
                             ))}
@@ -1190,9 +1732,7 @@ export function EditableA4Document({
                                 >
                                   <RichInlineEditable
                                     value={cell}
-                                    onFocus={() =>
-                                      setSelectedContentIdx(contentIdx)
-                                    }
+                                    onFocus={() => handleBlockFocus(contentIdx)}
                                     onChange={(nextText) =>
                                       updateBlock(contentIdx, (b) => {
                                         if (b.kind !== "table") return b;
@@ -1206,9 +1746,7 @@ export function EditableA4Document({
                                         return { ...b, rows: nextRows };
                                       })
                                     }
-                                    onBlurCommit={() =>
-                                      setLayoutVersion((v) => v + 1)
-                                    }
+                                    onBlurCommit={handleBlockBlurCommit}
                                   />
                                 </td>
                               ))}
@@ -1257,7 +1795,7 @@ export function EditableA4Document({
               {/* Clean Page Number Footer */}
               <div
                 className="absolute bottom-[9mm] left-[25mm] right-[15mm] flex items-center justify-between text-[9pt] text-slate-600 border-t border-black/15 pt-1"
-                style={{ fontFamily: '"Times New Roman", Times, serif' }}
+                style={{ fontFamily: fontMeta.cssFamily }}
               >
                 <span>aBRIGADA ЭДО РК</span>
                 <span>{tr.pageLabel(pageIdx + 1, totalPages)}</span>

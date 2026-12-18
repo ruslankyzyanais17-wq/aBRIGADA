@@ -11,7 +11,9 @@ import {
   Edit3,
   Eye,
   FileCode2,
+  FileDown,
   FileText,
+  FileUp,
   Loader2,
   Plus,
   Send,
@@ -32,6 +34,15 @@ import { useAuth } from "@/lib/auth/AuthContext";
 import { NEW_MODULES_I18N } from "@/lib/i18n/newModulesTranslations";
 import { exportA4ElementToPdf } from "@/lib/pdfExport";
 import { getOpenAiHeaders } from "@/lib/openaiClient";
+import {
+  A4TypographySettings,
+  DEFAULT_A4_TYPOGRAPHY,
+  getA4FontMeta,
+} from "@/lib/a4Typography";
+import {
+  exportMarkdownToWordDocx,
+  importWordDocxToMarkdown,
+} from "@/lib/wordExport";
 import {
   PaginatedA4Document,
   StudioSignatoryRow,
@@ -253,6 +264,7 @@ export function AiDocumentStudio() {
   const tr = NEW_MODULES_I18N[language].studio;
   const sigTr = SIGNATORY_UI[language];
   const previewRef = useRef<HTMLDivElement>(null);
+  const topWordInputRef = useRef<HTMLInputElement>(null);
 
   const [docCategory, setDocCategory] = useState<AiStudioCategory>("ppr");
   const [targetPages, setTargetPages] = useState<number>(3);
@@ -265,8 +277,12 @@ export function AiDocumentStudio() {
   const [promptInput, setPromptInput] = useState("");
   const [loading, setLoading] = useState(false);
   const [exportingPdf, setExportingPdf] = useState(false);
+  const [exportingWord, setExportingWord] = useState(false);
   const [copied, setCopied] = useState(false);
   const [viewMode, setViewMode] = useState<"preview" | "edit">("preview");
+  const [typography, setTypography] = useState<A4TypographySettings>(
+    DEFAULT_A4_TYPOGRAPHY
+  );
 
   const [voiceTtsEnabled, setVoiceTtsEnabled] = useState(false);
 
@@ -332,6 +348,7 @@ export function AiDocumentStudio() {
         docCategory?: AiStudioCategory;
         targetPages?: number;
         signatories?: StudioSignatoryRow[];
+        typography?: A4TypographySettings;
       };
       if (parsed.docTitle) setDocTitle(parsed.docTitle);
       if (parsed.docContent) setDocContent(parsed.docContent);
@@ -339,6 +356,9 @@ export function AiDocumentStudio() {
       if (parsed.targetPages) setTargetPages(parsed.targetPages);
       if (Array.isArray(parsed.signatories) && parsed.signatories.length > 0) {
         setSignatories(parsed.signatories);
+      }
+      if (parsed.typography) {
+        setTypography({ ...DEFAULT_A4_TYPOGRAPHY, ...parsed.typography });
       }
     } catch {
       // Ignore invalid storage
@@ -355,12 +375,13 @@ export function AiDocumentStudio() {
           docCategory,
           targetPages,
           signatories,
+          typography,
         })
       );
     } catch {
       // Ignore quota errors
     }
-  }, [docTitle, docContent, docCategory, targetPages, signatories]);
+  }, [docTitle, docContent, docCategory, targetPages, signatories, typography]);
 
   const updateSignatory = (
     id: string,
@@ -499,6 +520,58 @@ export function AiDocumentStudio() {
     URL.revokeObjectURL(url);
   };
 
+  const handleDownloadWord = async () => {
+    if (!docContent.trim() || exportingWord) return;
+    setExportingWord(true);
+    try {
+      await exportMarkdownToWordDocx({
+        content: docContent,
+        fileName: `${docCategory}_${new Date().toISOString().slice(0, 10)}.docx`,
+        signatories,
+        language,
+        typography,
+      });
+    } finally {
+      setExportingWord(false);
+    }
+  };
+
+  const handleImportWordFile = async (file: File) => {
+    try {
+      const imported = await importWordDocxToMarkdown(file);
+      setDocTitle(imported.title);
+      setDocContent(imported.content);
+      setViewMode("edit");
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `imp-${Date.now()}`,
+          role: "assistant",
+          text:
+            language === "kz"
+              ? `Word құжаты «${file.name}» сәтті ашылды. Енді оны A4 редакторында өңдеп, AI арқылы толықтырып, Word немесе PDF форматында сақтай аласыз.`
+              : language === "en"
+              ? `Word document "${file.name}" imported into the A4 Editor. You can now edit it directly, refine it with AI, or export back to Word / PDF.`
+              : `Документ Word «${file.name}» успешно загружен в редактор A4. Вы можете редактировать его прямо на листе, доработать через ИИ и выгрузить обратно в Word (.docx) или PDF.`,
+        },
+      ]);
+    } catch {
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `imp-err-${Date.now()}`,
+          role: "assistant",
+          text:
+            language === "kz"
+              ? "Word (.docx) файлын оқу сәтсіз аяқталды. Файл пішімін тексеріңіз."
+              : language === "en"
+              ? "Could not read the Word (.docx) file. Please verify it is a valid .docx document."
+              : "Не удалось прочитать файл Word (.docx). Убедитесь, что выбран корректный файл .docx.",
+        },
+      ]);
+    }
+  };
+
   const handleDownloadPdf = async () => {
     if (!docContent.trim()) return;
     if (viewMode !== "preview") {
@@ -540,6 +613,19 @@ export function AiDocumentStudio() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <input
+            ref={topWordInputRef}
+            type="file"
+            accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+            className="hidden"
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              if (file) {
+                void handleImportWordFile(file);
+                e.target.value = "";
+              }
+            }}
+          />
           <button
             type="button"
             onClick={handleReset}
@@ -547,6 +633,20 @@ export function AiDocumentStudio() {
           >
             <Trash2 className="w-3.5 h-3.5" />
             <span>{tr.newDocBtn}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => topWordInputRef.current?.click()}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-graphite-300 bg-white text-xs font-semibold text-graphite-700 hover:bg-graphite-50"
+          >
+            <FileUp className="w-3.5 h-3.5 text-[#2B579A]" />
+            <span>
+              {language === "kz"
+                ? "Word ашу"
+                : language === "en"
+                ? "Open .docx"
+                : "Открыть .docx"}
+            </span>
           </button>
           <button
             type="button"
@@ -574,6 +674,19 @@ export function AiDocumentStudio() {
           >
             <FileCode2 className="w-3.5 h-3.5 text-navy-800" />
             <span>{tr.downloadMdBtn}</span>
+          </button>
+          <button
+            type="button"
+            onClick={handleDownloadWord}
+            disabled={!docContent.trim() || exportingWord}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#2B579A] text-white text-xs font-semibold hover:bg-[#1E447E] shadow-sm disabled:opacity-50 transition-colors"
+          >
+            {exportingWord ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <FileDown className="w-3.5 h-3.5" />
+            )}
+            <span>Word (.docx)</span>
           </button>
           <button
             type="button"
@@ -1030,7 +1143,10 @@ export function AiDocumentStudio() {
                   {renderedPageCount > 0 ? renderedPageCount : metrics.pages}{" "}
                   {tr.pageUnitShort} A4
                 </span>
-                <span>12pt • ГОСТ A4</span>
+                <span>
+                  {typography.fontSizePt}pt •{" "}
+                  {getA4FontMeta(typography.fontFamily).wordFontName}
+                </span>
                 <span>
                   • {metrics.words} {tr.wordsUnit}
                 </span>
@@ -1085,10 +1201,15 @@ export function AiDocumentStudio() {
               content={docContent}
               signatories={signatories}
               language={language}
+              typography={typography}
+              onTypographyChange={setTypography}
               previewZoom={previewZoom}
               onZoomChange={setPreviewZoom}
               onContentChange={setDocContent}
               onSignatoryChange={updateSignatory}
+              onExportWord={handleDownloadWord}
+              onImportWord={handleImportWordFile}
+              exportingWord={exportingWord}
               onPageCountChange={setRenderedPageCount}
             />
           ) : (
@@ -1096,10 +1217,10 @@ export function AiDocumentStudio() {
               <div className="px-4 py-2 bg-navy-950 text-white flex items-center justify-between text-[11px]">
                 <span>
                   {language === "en"
-                    ? "A4 Format (210 × 297 mm • Times New Roman 12pt • Margins: 20/15/20/25 mm)"
+                    ? `A4 Format (210 × 297 mm • ${getA4FontMeta(typography.fontFamily).wordFontName} ${typography.fontSizePt}pt • Margins: 20/15/20/25 mm)`
                     : language === "kz"
-                    ? "A4 форматы (210 × 297 мм • Times New Roman 12pt • МЕМСТ жиектері: 20/15/20/25 мм)"
-                    : "Формат A4 (210 × 297 мм • Times New Roman 12pt • Поля ГОСТ: 20/15/20/25 мм)"}
+                    ? `A4 форматы (210 × 297 мм • ${getA4FontMeta(typography.fontFamily).wordFontName} ${typography.fontSizePt}pt • МЕМСТ жиектері: 20/15/20/25 мм)`
+                    : `Формат A4 (210 × 297 мм • ${getA4FontMeta(typography.fontFamily).wordFontName} ${typography.fontSizePt}pt • Поля ГОСТ: 20/15/20/25 мм)`}
                 </span>
                 <div className="flex items-center gap-1.5">
                   <button
@@ -1142,6 +1263,7 @@ export function AiDocumentStudio() {
                     content={docContent}
                     signatories={signatories}
                     language={language}
+                    typography={typography}
                     containerRef={previewRef}
                     onPageCountChange={setRenderedPageCount}
                   />
