@@ -23,7 +23,9 @@ import { NEW_MODULES_I18N } from "@/lib/i18n/newModulesTranslations";
 import {
   VoiceMicButton,
   VoiceSpeakerToggle,
+  VoiceStatusBar,
   speakAiText,
+  useVoiceAssistant,
 } from "@/components/ai/VoiceAssistantControls";
 
 interface ChatEntry {
@@ -71,7 +73,6 @@ export function DocumentAiSidebar({
   const [promptInput, setPromptInput] = useState("");
   const [loading, setLoading] = useState(false);
   const [voiceTtsEnabled, setVoiceTtsEnabled] = useState(false);
-  const [voiceError, setVoiceError] = useState<string | null>(null);
   const [lastBackup, setLastBackup] = useState<Partial<
     Record<EditableAiDocField, string>
   > | null>(null);
@@ -202,6 +203,16 @@ export function DocumentAiSidebar({
       setLoading(false);
     }
   };
+
+  const voice = useVoiceAssistant({
+    language,
+    currentText: promptInput,
+    onTextChange: setPromptInput,
+    onAutoSend: (finalText) => {
+      setPromptInput("");
+      void handleSend(finalText);
+    },
+  });
 
   return (
     <aside className="bg-white rounded-xl border border-graphite-200 shadow-sm flex flex-col overflow-hidden h-[calc(100vh-140px)] min-h-[560px]">
@@ -384,22 +395,21 @@ export function DocumentAiSidebar({
           ))}
         </div>
 
-        {voiceError && (
-          <div className="px-2.5 py-1.5 rounded-lg bg-amber-50 border border-amber-200 text-[11px] text-amber-800 flex items-center justify-between gap-2">
-            <span>{voiceError}</span>
-            <button
-              type="button"
-              onClick={() => setVoiceError(null)}
-              className="text-amber-700 hover:text-amber-900 font-bold"
-            >
-              ×
-            </button>
-          </div>
-        )}
+        <VoiceStatusBar
+          language={language}
+          phase={voice.phase}
+          elapsedSec={voice.elapsedSec}
+          error={voice.error}
+          canSend={Boolean(promptInput.trim())}
+          onStop={() => voice.stop(false)}
+          onStopAndSend={() => voice.stop(true)}
+          onClearError={voice.clearError}
+        />
 
         <form
           onSubmit={(e) => {
             e.preventDefault();
+            if (voice.isActive) voice.stop(false);
             handleSend();
           }}
           className="flex items-end gap-1.5"
@@ -411,6 +421,7 @@ export function DocumentAiSidebar({
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.shiftKey) {
                 e.preventDefault();
+                if (voice.isActive) voice.stop(false);
                 handleSend();
               }
             }}
@@ -419,12 +430,9 @@ export function DocumentAiSidebar({
           />
           <VoiceMicButton
             language={language}
+            phase={voice.phase}
             disabled={loading}
-            onTranscriptChange={(text) => {
-              setVoiceError(null);
-              setPromptInput(text);
-            }}
-            onError={(msg) => setVoiceError(msg)}
+            onToggle={voice.toggle}
           />
           <button
             type="submit"

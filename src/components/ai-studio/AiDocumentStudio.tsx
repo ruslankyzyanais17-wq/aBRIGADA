@@ -38,7 +38,9 @@ import {
 import {
   VoiceMicButton,
   VoiceSpeakerToggle,
+  VoiceStatusBar,
   speakAiText,
+  useVoiceAssistant,
 } from "@/components/ai/VoiceAssistantControls";
 
 interface StudioMessage {
@@ -265,7 +267,6 @@ export function AiDocumentStudio() {
   const [viewMode, setViewMode] = useState<"preview" | "edit">("preview");
 
   const [voiceTtsEnabled, setVoiceTtsEnabled] = useState(false);
-  const [voiceError, setVoiceError] = useState<string | null>(null);
 
   const [signatoriesOpen, setSignatoriesOpen] = useState(true);
   const [signatories, setSignatories] = useState<StudioSignatoryRow[]>(() =>
@@ -467,6 +468,16 @@ export function AiDocumentStudio() {
       setLoading(false);
     }
   };
+
+  const voice = useVoiceAssistant({
+    language,
+    currentText: promptInput,
+    onTextChange: setPromptInput,
+    onAutoSend: (finalText) => {
+      setPromptInput("");
+      void handleSendPrompt({ prompt: finalText });
+    },
+  });
 
   const handleCopy = async () => {
     if (!docContent.trim()) return;
@@ -943,22 +954,21 @@ export function AiDocumentStudio() {
                 ))}
               </div>
 
-              {voiceError && (
-                <div className="px-2.5 py-1.5 rounded-lg bg-amber-50 border border-amber-200 text-[11px] text-amber-800 flex items-center justify-between gap-2">
-                  <span>{voiceError}</span>
-                  <button
-                    type="button"
-                    onClick={() => setVoiceError(null)}
-                    className="text-amber-700 hover:text-amber-900 font-bold"
-                  >
-                    ×
-                  </button>
-                </div>
-              )}
+              <VoiceStatusBar
+                language={language}
+                phase={voice.phase}
+                elapsedSec={voice.elapsedSec}
+                error={voice.error}
+                canSend={Boolean(promptInput.trim())}
+                onStop={() => voice.stop(false)}
+                onStopAndSend={() => voice.stop(true)}
+                onClearError={voice.clearError}
+              />
 
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
+                  if (voice.isActive) voice.stop(false);
                   handleSendPrompt();
                 }}
                 className="flex items-end gap-2"
@@ -970,6 +980,7 @@ export function AiDocumentStudio() {
                   onKeyDown={(e) => {
                     if (e.key === "Enter" && !e.shiftKey) {
                       e.preventDefault();
+                      if (voice.isActive) voice.stop(false);
                       handleSendPrompt();
                     }
                   }}
@@ -980,12 +991,9 @@ export function AiDocumentStudio() {
                 />
                 <VoiceMicButton
                   language={language}
+                  phase={voice.phase}
                   disabled={loading}
-                  onTranscriptChange={(text) => {
-                    setVoiceError(null);
-                    setPromptInput(text);
-                  }}
-                  onError={(msg) => setVoiceError(msg)}
+                  onToggle={voice.toggle}
                 />
                 <button
                   type="submit"
