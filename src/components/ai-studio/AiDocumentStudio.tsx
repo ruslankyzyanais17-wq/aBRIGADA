@@ -36,6 +36,7 @@ import {
   PaginatedA4Document,
   StudioSignatoryRow,
 } from "./PaginatedA4Document";
+import { EditableA4Document } from "./EditableA4Document";
 import {
   VoiceMicButton,
   VoiceSpeakerToggle,
@@ -1080,14 +1081,16 @@ export function AiDocumentStudio() {
               </p>
             </div>
           ) : viewMode === "edit" ? (
-            <div className="bg-white rounded-xl border border-graphite-200 p-4 shadow-sm">
-              <textarea
-                rows={28}
-                value={docContent}
-                onChange={(e) => setDocContent(e.target.value)}
-                className="w-full font-mono text-xs leading-relaxed p-3 rounded-lg border border-graphite-200 focus:outline-none focus:ring-2 focus:ring-navy-800/20"
-              />
-            </div>
+            <EditableA4Document
+              content={docContent}
+              signatories={signatories}
+              language={language}
+              previewZoom={previewZoom}
+              onZoomChange={setPreviewZoom}
+              onContentChange={setDocContent}
+              onSignatoryChange={updateSignatory}
+              onPageCountChange={setRenderedPageCount}
+            />
           ) : (
             <div className="bg-graphite-200/75 rounded-xl border border-graphite-300 overflow-hidden">
               <div className="px-4 py-2 bg-navy-950 text-white flex items-center justify-between text-[11px]">
