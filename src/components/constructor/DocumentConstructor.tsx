@@ -1060,6 +1060,7 @@ export function DocumentConstructor({
                 <ParticipantCard
                   key={role}
                   participant={doc.participants[role]}
+                  documentRef={doc.number || doc.id}
                   signatories={signatories}
                   onQuickSaveSignatory={
                     user ? handleQuickSaveSignatory : undefined

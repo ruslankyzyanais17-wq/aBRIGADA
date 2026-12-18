@@ -4,8 +4,8 @@ import React, { useState } from "react";
 import {
   CheckCircle2,
   Database,
+  FileKey2,
   KeyRound,
-  Loader2,
   Plus,
   ShieldCheck,
   UserCheck,
@@ -23,10 +23,12 @@ import {
   SIGNATORY_ROLE_LABELS,
 } from "@/lib/i18n/profileTranslations";
 import { SignatureCanvas } from "./SignatureCanvas";
+import { EdsSignResult, NcaLayerModal } from "./NcaLayerModal";
 
 interface ParticipantCardProps {
   participant: Participant;
   onChange: (updated: Participant) => void;
+  documentRef?: string;
   signatories?: SignatoryRecord[];
   onQuickSaveSignatory?: (participant: Participant) => Promise<void>;
 }
@@ -41,6 +43,7 @@ const PREFERRED_ROLES: Record<ParticipantRole, SignatoryRole[]> = {
 export function ParticipantCard({
   participant,
   onChange,
+  documentRef = "DOC",
   signatories = [],
   onQuickSaveSignatory,
 }: ParticipantCardProps) {
@@ -48,7 +51,7 @@ export function ParticipantCard({
   const cdb = PROFILE_TRANSLATIONS[language].constructorDb;
   const sigRoleLabels = SIGNATORY_ROLE_LABELS[language];
 
-  const [signingNca, setSigningNca] = useState(false);
+  const [ncaModalOpen, setNcaModalOpen] = useState(false);
   const [savingToDb, setSavingToDb] = useState(false);
   const [savedToDb, setSavedToDb] = useState(false);
 
@@ -89,35 +92,36 @@ export function ParticipantCard({
     }
   };
 
-  const handleEdsToggle = () => {
+  const handleEdsButtonClick = () => {
     if (participant.edsSigned) {
       onChange({
         ...participant,
         edsSigned: false,
         edsSignedAt: null,
         edsCertificateId: null,
+        edsKeyFileName: null,
+        edsSignatureHash: null,
+        edsSignerIin: null,
+        edsSource: null,
       });
       return;
     }
 
-    setSigningNca(true);
-    window.setTimeout(() => {
-      const now = new Date();
-      const timestamp = `${now.toISOString().slice(0, 10)} ${String(
-        now.getHours()
-      ).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
-      const randomSerial = `NCA-KZ-${Math.floor(
-        100000000000 + Math.random() * 899999999999
-      )}`;
+    setNcaModalOpen(true);
+  };
 
-      onChange({
-        ...participant,
-        edsSigned: true,
-        edsSignedAt: timestamp,
-        edsCertificateId: randomSerial,
-      });
-      setSigningNca(false);
-    }, 650);
+  const handleEdsSigned = (result: EdsSignResult) => {
+    onChange({
+      ...participant,
+      edsSigned: true,
+      edsSignedAt: result.edsSignedAt,
+      edsCertificateId: result.edsCertificateId,
+      edsKeyFileName: result.edsKeyFileName,
+      edsSignatureHash: result.edsSignatureHash,
+      edsSignerIin: result.edsSignerIin,
+      edsSource: result.edsSource,
+    });
+    setNcaModalOpen(false);
   };
 
   const isSigned =
@@ -262,46 +266,72 @@ export function ParticipantCard({
         }
       />
 
-      {/* NCALayer EDS Stub Button & Status */}
-      <div className="pt-1 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-        <button
-          type="button"
-          onClick={handleEdsToggle}
-          disabled={signingNca}
-          className={`inline-flex items-center justify-center gap-2 px-3 py-2 rounded-lg text-xs font-semibold transition-colors ${
-            participant.edsSigned
-              ? "bg-emerald-50 text-emerald-800 border border-emerald-200 hover:bg-emerald-100"
-              : "bg-navy-900 text-white hover:bg-navy-800"
-          } disabled:opacity-60`}
-        >
-          {signingNca ? (
-            <>
-              <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              <span>{t.participant.connectingNca}</span>
-            </>
-          ) : participant.edsSigned ? (
-            <>
-              <XCircle className="w-3.5 h-3.5" />
-              <span>{t.participant.revokeEds}</span>
-            </>
-          ) : (
-            <>
-              <KeyRound className="w-3.5 h-3.5" />
-              <span>{t.participant.signEds}</span>
-            </>
-          )}
-        </button>
+      {/* NCALayer / PKCS#12 EDS Button & Verification Info */}
+      <div className="pt-1 space-y-2">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <button
+            type="button"
+            onClick={handleEdsButtonClick}
+            className={`inline-flex items-center justify-center gap-2 px-3 py-2 rounded-lg text-xs font-semibold transition-colors ${
+              participant.edsSigned
+                ? "bg-emerald-50 text-emerald-800 border border-emerald-200 hover:bg-emerald-100"
+                : "bg-navy-900 text-white hover:bg-navy-800"
+            }`}
+          >
+            {participant.edsSigned ? (
+              <>
+                <XCircle className="w-3.5 h-3.5" />
+                <span>{t.participant.revokeEds}</span>
+              </>
+            ) : (
+              <>
+                <KeyRound className="w-3.5 h-3.5" />
+                <span>{t.participant.signEds}</span>
+              </>
+            )}
+          </button>
 
-        {participant.edsSigned && participant.edsCertificateId && (
-          <div className="inline-flex items-center gap-1.5 text-[11px] text-emerald-700 bg-emerald-50/70 px-2.5 py-1 rounded-md border border-emerald-200/80">
-            <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
-            <span className="truncate">
-              {t.participant.ncaAuthority} • {participant.edsCertificateId} (
-              {participant.edsSignedAt})
+          {participant.edsSigned && participant.edsCertificateId && (
+            <div className="inline-flex items-center gap-1.5 text-[11px] text-emerald-700 bg-emerald-50/70 px-2.5 py-1 rounded-md border border-emerald-200/80 min-w-0">
+              <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">
+                {t.participant.ncaAuthority} • {participant.edsCertificateId} (
+                {participant.edsSignedAt})
+              </span>
+            </div>
+          )}
+        </div>
+
+        {participant.edsSigned && participant.edsKeyFileName && (
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[10.5px] text-graphite-600 bg-graphite-50 border border-graphite-200 rounded-lg px-2.5 py-1.5">
+            <span className="inline-flex items-center gap-1 font-medium text-navy-900 truncate max-w-full">
+              <FileKey2 className="w-3 h-3 text-navy-700 shrink-0" />
+              <span className="truncate">{participant.edsKeyFileName}</span>
             </span>
+            {participant.edsSignerIin && (
+              <span className="font-mono text-graphite-600">
+                IIN/BIN: {participant.edsSignerIin}
+              </span>
+            )}
+            {participant.edsSignatureHash && (
+              <span className="font-mono text-graphite-500">
+                SHA-256: {participant.edsSignatureHash.slice(0, 14)}…
+              </span>
+            )}
           </div>
         )}
       </div>
+
+      {ncaModalOpen && (
+        <NcaLayerModal
+          participant={participant}
+          roleLabel={roleLabel}
+          documentRef={documentRef}
+          language={language}
+          onClose={() => setNcaModalOpen(false)}
+          onSigned={handleEdsSigned}
+        />
+      )}
     </div>
   );
 }

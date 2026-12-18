@@ -39,10 +39,14 @@ export interface Participant {
   organization: string;
   /** Base64 PNG data URL from HTML5 Canvas signature pad */
   signatureDataUrl: string | null;
-  /** Stubbed NCALayer EDS signature state */
+  /** EDS signature state (PKCS#12 key file or local NCALayer WebSocket) */
   edsSigned: boolean;
   edsSignedAt: string | null;
   edsCertificateId: string | null;
+  edsKeyFileName?: string | null;
+  edsSignatureHash?: string | null;
+  edsSignerIin?: string | null;
+  edsSource?: "pkcs12_file" | "ncalayer_ws" | null;
 }
 
 export interface ConstructionDocument {

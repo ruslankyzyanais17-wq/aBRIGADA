@@ -218,14 +218,24 @@ export function A4DocumentPreview({
                   </div>
 
                   {p.edsSigned && (
-                    <div className="border-[1.5px] border-navy-800 rounded px-1.5 py-0.5 text-[6.8pt] leading-tight text-navy-900 font-sans bg-navy-50/40 shrink-0">
+                    <div className="border-[1.5px] border-navy-800 rounded px-1.5 py-0.5 text-[6.6pt] leading-tight text-navy-900 font-sans bg-navy-50/40 shrink-0 max-w-[165px]">
                       <div className="font-bold uppercase tracking-tight">
                         {t.a4.edsStampTitle}
                       </div>
-                      <div className="text-[6.2pt] text-navy-700">
+                      <div className="text-[6pt] text-navy-700 truncate">
                         {p.edsCertificateId}
                       </div>
-                      <div className="text-[6.2pt] text-navy-700">
+                      {p.edsKeyFileName && (
+                        <div className="text-[5.8pt] text-navy-700 truncate">
+                          {p.edsKeyFileName}
+                        </div>
+                      )}
+                      {p.edsSignerIin && (
+                        <div className="text-[5.8pt] text-navy-700">
+                          IIN/BIN: {p.edsSignerIin}
+                        </div>
+                      )}
+                      <div className="text-[5.8pt] text-navy-700">
                         {p.edsSignedAt}
                       </div>
                     </div>
