@@ -4,6 +4,7 @@ import React, { useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
+  Bot,
   Building2,
   Database,
   FileCheck2,
@@ -11,6 +12,7 @@ import {
   FolderKanban,
   Globe,
   HardHat,
+  Kanban,
   LogIn,
   Menu,
   ShieldCheck,
@@ -49,11 +51,31 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const pt = PROFILE_TRANSLATIONS[language];
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
+  const trackerLabel =
+    language === "kz"
+      ? "Құрылыс барысы"
+      : language === "en"
+      ? "Build Tracker"
+      : "Ход строительства";
+
+  const aiStudioLabel =
+    language === "kz"
+      ? "AI-Көмекші"
+      : language === "en"
+      ? "AI Studio"
+      : "AI-Помощник";
+
   const navItems: NavItem[] = [
     {
       href: "/",
       label: t.shell.navFileManager,
       icon: FolderKanban,
+    },
+    {
+      href: "/tracker",
+      label: trackerLabel,
+      icon: Kanban,
+      matchPrefix: "/tracker",
     },
     {
       href: "/templates",
@@ -66,6 +88,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       label: t.shell.navBuilder,
       icon: FilePlus2,
       matchPrefix: "/editor",
+    },
+    {
+      href: "/ai-studio",
+      label: aiStudioLabel,
+      icon: Bot,
+      matchPrefix: "/ai-studio",
     },
     {
       href: "/profile",

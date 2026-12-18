@@ -182,3 +182,124 @@ export interface ActivityLogRecord {
   summary: string;
   createdAt: string;
 }
+
+
+/* ============================================================================
+ * Construction Progress Tracker & Trello Kanban Board Types
+ * ========================================================================== */
+
+export type ConstructionStageId =
+  | "geodesy"
+  | "foundation"
+  | "frame"
+  | "envelope"
+  | "mep"
+  | "finishing";
+
+export type TrackerColumnId =
+  | "planned"
+  | "in_progress"
+  | "blocked"
+  | "review"
+  | "done";
+
+export type TaskPriority = "low" | "medium" | "high" | "critical";
+
+export interface TaskChecklistItem {
+  id: string;
+  text: string;
+  done: boolean;
+}
+
+export interface ConstructionTask {
+  id: string;
+  projectKey: string;
+  projectName: string;
+  title: string;
+  description: string;
+  stage: ConstructionStageId;
+  status: TrackerColumnId;
+  /** Completion percentage 0..100 */
+  progress: number;
+  priority: TaskPriority;
+  assignee: string;
+  dueDate: string;
+  /** Reason why work paused/stopped (especially for "blocked" column) */
+  blockerReason: string;
+  linkedTemplateId: DocumentTemplateId | null;
+  checklist: TaskChecklistItem[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+/* ============================================================================
+ * Interactive Document AI Co-Pilot & Standalone AI Document Studio Types
+ * ========================================================================== */
+
+export type EditableAiDocField =
+  | "workDescription"
+  | "materials"
+  | "normativeCompliance"
+  | "nextWorkPermission"
+  | "attachments";
+
+export type AiDetailLevel = "concise" | "standard" | "detailed";
+
+export interface AiAssistRequest {
+  docType: DocumentTemplateId;
+  language?: AppLanguage;
+  prompt: string;
+  targetFields: EditableAiDocField[];
+  detailLevel: AiDetailLevel;
+  currentDoc: {
+    objectName: string;
+    workName: string;
+    workDescription: string;
+    materials: string;
+    normativeCompliance: string;
+    nextWorkPermission: string;
+    attachments: string;
+  };
+}
+
+export interface AiAssistResponse {
+  mode: "llm" | "mock";
+  model: string;
+  reply: string;
+  updatedFields: Partial<Record<EditableAiDocField, string>>;
+  appliedKeys: EditableAiDocField[];
+}
+
+export type AiStudioCategory =
+  | "tz"
+  | "ppr"
+  | "explanatory"
+  | "inspection"
+  | "defect"
+  | "letter"
+  | "analytics"
+  | "custom";
+
+export type AiStudioStyle = "official_kz" | "technical_snrk" | "executive";
+
+export interface AiStudioRequest {
+  prompt: string;
+  docCategory: AiStudioCategory;
+  targetPages: number;
+  detailLevel: AiDetailLevel;
+  style: AiStudioStyle;
+  language?: AppLanguage;
+  projectName?: string;
+  currentContent?: string;
+}
+
+export interface AiStudioResponse {
+  mode: "llm" | "mock";
+  model: string;
+  title: string;
+  reply: string;
+  content: string;
+  estimatedPages: number;
+  wordCount: number;
+  sectionsCount: number;
+}

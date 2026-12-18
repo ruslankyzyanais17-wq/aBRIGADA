@@ -7,6 +7,7 @@ import {
   AlertCircle,
   ArrowLeft,
   Award,
+  Bot,
   Building2,
   Database,
   Download,
@@ -24,6 +25,7 @@ import {
   ConstructionProjectRecord,
   DocumentStatus,
   DocumentTemplateId,
+  EditableAiDocField,
   Folder,
   GenerateDocResponse,
   MaterialCertificateRecord,
@@ -51,6 +53,7 @@ import { PROFILE_TRANSLATIONS } from "@/lib/i18n/profileTranslations";
 import { getLocalizedDocDisplay } from "@/lib/i18n/demoLocalization";
 import { ParticipantCard } from "./ParticipantCard";
 import { A4DocumentPreview } from "./A4DocumentPreview";
+import { DocumentAiSidebar } from "./DocumentAiSidebar";
 
 interface DocumentConstructorProps {
   documentId?: string;
@@ -137,10 +140,11 @@ export function DocumentConstructor({
   } | null>(null);
   const [templateChangedNotice, setTemplateChangedNotice] = useState(false);
 
-  // Export & Zoom State
+  // Export, Zoom & Right-Side AI Co-pilot State
   const [exportingPdf, setExportingPdf] = useState(false);
   const [savingDoc, setSavingDoc] = useState(false);
-  const [previewZoom, setPreviewZoom] = useState<number>(0.68);
+  const [previewZoom, setPreviewZoom] = useState<number>(0.58);
+  const [aiSidebarOpen, setAiSidebarOpen] = useState<boolean>(true);
 
   useEffect(() => {
     if (authLoading) return;
@@ -615,6 +619,24 @@ export function DocumentConstructor({
 
           <button
             type="button"
+            onClick={() => {
+              const next = !aiSidebarOpen;
+              setAiSidebarOpen(next);
+              setPreviewZoom(next ? 0.58 : 0.72);
+            }}
+            className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border text-xs font-semibold transition-colors ${
+              aiSidebarOpen
+                ? "border-navy-800 bg-navy-900 text-white shadow-sm"
+                : "border-navy-200 bg-navy-50 text-navy-900 hover:bg-navy-100"
+            }`}
+            title="Показать или скрыть правую панель AI-ассистента"
+          >
+            <Bot className="w-4 h-4 text-sky-300" />
+            <span>AI-Ассистент</span>
+          </button>
+
+          <button
+            type="button"
             onClick={handleExportPdf}
             disabled={exportingPdf}
             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-navy-900 text-white text-xs font-semibold hover:bg-navy-800 transition-colors shadow-sm disabled:opacity-60"
@@ -634,10 +656,14 @@ export function DocumentConstructor({
         </div>
       </div>
 
-      {/* Split-Screen Workspace */}
-      <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+      {/* Split-Screen Workspace (+ Right-Side Interactive AI Co-pilot) */}
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
         {/* LEFT PANEL */}
-        <div className="xl:col-span-6 space-y-5 print:hidden">
+        <div
+          className={`${
+            aiSidebarOpen ? "xl:col-span-5" : "xl:col-span-6"
+          } space-y-5 print:hidden`}
+        >
           {/* Section 1: Basic Document Metadata */}
           <section className="bg-white rounded-xl border border-graphite-200 p-5 space-y-4 shadow-sm">
             <div className="flex items-center gap-2 pb-2 border-b border-graphite-100">
@@ -1044,8 +1070,12 @@ export function DocumentConstructor({
           </section>
         </div>
 
-        {/* RIGHT PANEL: Live Preview A4 */}
-        <div className="xl:col-span-6 xl:sticky xl:top-20 print:col-span-12 print:static">
+        {/* CENTER/RIGHT PANEL: Live Preview A4 */}
+        <div
+          className={`${
+            aiSidebarOpen ? "xl:col-span-4" : "xl:col-span-6"
+          } xl:sticky xl:top-20 print:col-span-12 print:static`}
+        >
           {/* Preview Controls Bar (hidden on print) */}
           <div className="flex items-center justify-between bg-navy-950 text-white px-4 py-2.5 rounded-t-xl print:hidden">
             <div className="flex items-center gap-2 text-xs font-medium">
@@ -1101,6 +1131,26 @@ export function DocumentConstructor({
             </div>
           </div>
         </div>
+
+        {/* FAR RIGHT PANEL: Interactive AI Co-Pilot Sidebar */}
+        {aiSidebarOpen && (
+          <div className="xl:col-span-3 xl:sticky xl:top-20 print:hidden">
+            <DocumentAiSidebar
+              doc={localizedDoc}
+              language={language}
+              onClose={() => {
+                setAiSidebarOpen(false);
+                setPreviewZoom(0.72);
+              }}
+              onApplyFields={(fields: Partial<Record<EditableAiDocField, string>>) => {
+                setDoc((prev) => ({
+                  ...prev,
+                  ...fields,
+                }));
+              }}
+            />
+          </div>
+        )}
       </div>
     </div>
   );
