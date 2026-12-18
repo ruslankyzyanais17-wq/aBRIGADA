@@ -110,7 +110,23 @@ function runSmartMockAssist(req: {
     }
 
     const reply =
-      missing.length === 0
+      language === "kz"
+        ? missing.length === 0
+          ? "ӨТБ тексеруі аяқталды: барлық негізгі бөлімдер толтырылған, материалдар мен ҚР нормаларына сілтемелер бар. Техқадағалауға тапсыру алдында партия паспорттарының нөмірлері мен атқарушы геодезиялық сызбаларды тексеріңіз."
+          : `ӨТБ тексеруі толтырылмаған бөлімдерді анықтады (${missing.length}). ${
+              appliedKeys.length > 0
+                ? `Таңдалған ${appliedKeys.length} бос өріс ҚР нормалары бойынша дайындалды.`
+                : "Автотолтыру үшін жоғарыдан қажетті өрістерді белгілеңіз."
+            }`
+        : language === "en"
+        ? missing.length === 0
+          ? "PTO audit complete: all mandatory sections are populated with material references and Kazakhstan regulatory codes. Verify batch passport numbers and attached survey schemes before submitting to Technical Supervision."
+          : `PTO audit found ${missing.length} incomplete section(s). ${
+              appliedKeys.length > 0
+                ? `Prepared compliant drafts for ${appliedKeys.length} empty selected field(s).`
+                : "Select the fields above to auto-fill them."
+            }`
+        : missing.length === 0
         ? "Проверка ПТО завершена: все ключевые разделы заполнены, присутствуют ссылки на материалы и нормативы РК. Для идеальной сдачи технадзору убедитесь, что указаны актуальные номера паспортов партий, даты начала/окончания работ и приложены исполнительные геодезические схемы."
         : `Проверка ПТО выявила незаполненные обязательные разделы: ${missing.join(", ")}. ${
             appliedKeys.length > 0
@@ -120,7 +136,12 @@ function runSmartMockAssist(req: {
 
     return {
       mode: "mock",
-      model: "AI-Ассистент ПТО РК (Mock-режим)",
+      model:
+        language === "kz"
+          ? "ҚР ӨТБ AI-Көмекшісі (Mock-режим)"
+          : language === "en"
+          ? "KZ PTO AI Assistant (Mock Mode)"
+          : "AI-Ассистент ПТО РК (Mock-режим)",
       reply,
       updatedFields,
       appliedKeys,
@@ -270,24 +291,54 @@ function runSmartMockAssist(req: {
     updatedFields[field] = val.trim();
   }
 
-  const fieldNamesRu: Record<EditableAiDocField, string> = {
-    workDescription: "Описание работ",
-    materials: "Материалы",
-    normativeCompliance: "Нормы РК",
-    nextWorkPermission: "Разрешение на последующие работы",
-    attachments: "Приложения",
+  const fieldNamesByLang: Record<AppLanguage, Record<EditableAiDocField, string>> = {
+    ru: {
+      workDescription: "Описание работ",
+      materials: "Материалы",
+      normativeCompliance: "Нормы РК",
+      nextWorkPermission: "Разрешение на последующие работы",
+      attachments: "Приложения",
+    },
+    kz: {
+      workDescription: "Жұмыс сипаттамасы",
+      materials: "Материалдар",
+      normativeCompliance: "ҚР нормалары",
+      nextWorkPermission: "Келесі жұмыстарға рұқсат",
+      attachments: "Қосымшалар",
+    },
+    en: {
+      workDescription: "Work Description",
+      materials: "Materials",
+      normativeCompliance: "KZ Norms",
+      nextWorkPermission: "Next Work Approval",
+      attachments: "Attachments",
+    },
   };
 
-  const editedLabels = targetFields.map((k) => fieldNamesRu[k]).join(", ");
-  const summaryText =
-    changesSummary.length > 0
-      ? `Выполнено: ${changesSummary.join("; ")}.`
-      : "Формулировки переработаны под выбранный режим детализации и стандарты РК.";
+  const editedLabels = targetFields
+    .map((k) => fieldNamesByLang[language][k])
+    .join(", ");
+
+  const replyText =
+    language === "kz"
+      ? `Таңдалған бөлімдер жаңартылды (${editedLabels}). Мәтіндер таңдалған көлем мен ҚР құрылыс стандарттарына (ҚР ҚН / ҚР ЕЖ / МЕМСТ) сәйкес түзетілді.`
+      : language === "en"
+      ? `Updated selected sections (${editedLabels}). Content has been refined according to your prompt, detail level, and Kazakhstan construction norms (SN RK / SP RK / GOST).`
+      : `Обновил выбранные разделы (${editedLabels}). ${
+          changesSummary.length > 0
+            ? `Выполнено: ${changesSummary.join("; ")}.`
+            : "Формулировки переработаны под выбранный режим детализации и стандарты РК."
+        }`;
 
   return {
     mode: "mock",
-    model: "AI-Ассистент ПТО РК (Mock-режим)",
-    reply: `Обновил выбранные разделы (${editedLabels}). ${summaryText}`,
+    model:
+      language === "kz"
+        ? "ҚР ӨТБ AI-Көмекшісі (Mock-режим)"
+        : language === "en"
+        ? "KZ PTO AI Assistant (Mock Mode)"
+        : "AI-Ассистент ПТО РК (Mock-режим)",
+    reply: replyText,
     updatedFields,
     appliedKeys: targetFields,
   };

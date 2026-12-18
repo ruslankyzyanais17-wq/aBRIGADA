@@ -34,19 +34,21 @@ import {
   TRACKER_COLUMNS,
 } from "@/data/trackerDefaults";
 import { useAuth } from "@/lib/auth/AuthContext";
+import { useLanguage } from "@/lib/i18n/LanguageContext";
+import {
+  localizeTrackerTask,
+  NEW_MODULES_I18N,
+} from "@/lib/i18n/newModulesTranslations";
 import { formatRuDate } from "@/lib/utils";
 import { TaskModal } from "./TaskModal";
 
 const TRACKER_LOCAL_STORAGE_KEY = "abrigada_tracker_tasks_v1";
 
-const PRIORITY_META: Record<
-  TaskPriority,
-  { label: string; className: string }
-> = {
-  low: { label: "Низкий", className: "bg-slate-100 text-slate-600" },
-  medium: { label: "Средний", className: "bg-sky-50 text-sky-800" },
-  high: { label: "Высокий", className: "bg-amber-50 text-amber-800" },
-  critical: { label: "Критический", className: "bg-red-50 text-red-700" },
+const PRIORITY_STYLE: Record<TaskPriority, string> = {
+  low: "bg-slate-100 text-slate-600",
+  medium: "bg-sky-50 text-sky-800",
+  high: "bg-amber-50 text-amber-800",
+  critical: "bg-red-50 text-red-700",
 };
 
 function loadGuestTasks(): ConstructionTask[] {
@@ -76,6 +78,9 @@ function saveGuestTasks(tasks: ConstructionTask[]): void {
 
 export function ConstructionTracker() {
   const { user, loading: authLoading } = useAuth();
+  const { language } = useLanguage();
+  const tr = NEW_MODULES_I18N[language].tracker;
+
   const [tasks, setTasks] = useState<ConstructionTask[]>([]);
   const [dbProjects, setDbProjects] = useState<ConstructionProjectRecord[]>([]);
   const [loaded, setLoaded] = useState(false);
@@ -139,10 +144,15 @@ export function ConstructionTracker() {
     };
   }, [user, authLoading]);
 
-  // Unique projects list (combining tasks + user's DB projects)
+  // Localize demo tasks smoothly for active language
+  const displayTasks = useMemo(
+    () => tasks.map((task) => localizeTrackerTask(task, language)),
+    [tasks, language]
+  );
+
   const projectOptions = useMemo(() => {
     const map = new Map<string, string>();
-    for (const t of tasks) {
+    for (const t of displayTasks) {
       if (!map.has(t.projectKey)) {
         map.set(t.projectKey, t.projectName);
       }
@@ -155,11 +165,15 @@ export function ConstructionTracker() {
     if (map.size === 0) {
       map.set(
         DEFAULT_TRACKER_PROJECT_KEY,
-        "ЖК «Nomad Residence», Блок А (16 этажей)"
+        language === "en"
+          ? 'RC "Nomad Residence", Block A (16 floors)'
+          : language === "kz"
+          ? "«Nomad Residence» ТК, А блогы (16 қабат)"
+          : "ЖК «Nomad Residence», Блок А (16 этажей)"
       );
     }
     return Array.from(map.entries()).map(([key, name]) => ({ key, name }));
-  }, [tasks, dbProjects]);
+  }, [displayTasks, dbProjects, language]);
 
   useEffect(() => {
     if (
@@ -172,12 +186,11 @@ export function ConstructionTracker() {
   }, [loaded, projectOptions, selectedProjectKey]);
 
   const selectedProjectName =
-    projectOptions.find((p) => p.key === selectedProjectKey)?.name ??
-    "ЖК «Nomad Residence», Блок А (16 этажей)";
+    projectOptions.find((p) => p.key === selectedProjectKey)?.name ?? "";
 
   const projectTasks = useMemo(
-    () => tasks.filter((t) => t.projectKey === selectedProjectKey),
-    [tasks, selectedProjectKey]
+    () => displayTasks.filter((t) => t.projectKey === selectedProjectKey),
+    [displayTasks, selectedProjectKey]
   );
 
   const visibleTasks = useMemo(() => {
@@ -185,7 +198,6 @@ export function ConstructionTracker() {
     return projectTasks.filter((t) => t.stage === stageFilter);
   }, [projectTasks, stageFilter]);
 
-  // Compute stage-level progress & overall object progress (%)
   const stageStats = useMemo(() => {
     return CONSTRUCTION_STAGES.map((stage) => {
       const stageTasks = projectTasks.filter((t) => t.stage === stage.id);
@@ -206,6 +218,8 @@ export function ConstructionTracker() {
 
       return {
         ...stage,
+        label: tr.stages[stage.id].label,
+        shortLabel: tr.stages[stage.id].shortLabel,
         count,
         progress: avgProgress,
         blockedCount,
@@ -213,7 +227,7 @@ export function ConstructionTracker() {
         isDone,
       };
     });
-  }, [projectTasks]);
+  }, [projectTasks, tr.stages]);
 
   const overallProgress = useMemo(() => {
     if (projectTasks.length === 0) return 0;
@@ -221,7 +235,6 @@ export function ConstructionTracker() {
     return Math.round(sum / projectTasks.length);
   }, [projectTasks]);
 
-  // Determine which stage the object is currently on
   const currentActiveStage = useMemo(() => {
     const blockedStage = stageStats.find((s) => s.blockedCount > 0);
     if (blockedStage) return blockedStage;
@@ -241,10 +254,6 @@ export function ConstructionTracker() {
     () => projectTasks.filter((t) => t.status === "in_progress"),
     [projectTasks]
   );
-
-  /* ==========================================================================
-   * CRUD Operations (SQLite when logged in, LocalStorage in guest mode)
-   * ======================================================================== */
 
   const handleSaveTask = async (payload: Partial<ConstructionTask>) => {
     const isEdit = Boolean(payload.id);
@@ -280,7 +289,7 @@ export function ConstructionTracker() {
           id: `task-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
           projectKey: payload.projectKey || selectedProjectKey,
           projectName: payload.projectName || selectedProjectName,
-          title: payload.title || "Новая задача",
+          title: payload.title || tr.newTaskBtn,
           description: payload.description || "",
           stage: payload.stage || "frame",
           status: payload.status || "planned",
@@ -361,7 +370,7 @@ export function ConstructionTracker() {
         <div>
           <div className="flex items-center gap-2.5">
             <h1 className="text-2xl font-bold tracking-tight text-navy-950">
-              Ход строительства и Trello-планировщик
+              {tr.pageTitle}
             </h1>
             {user && (
               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
@@ -370,10 +379,7 @@ export function ConstructionTracker() {
               </span>
             )}
           </div>
-          <p className="text-sm text-graphite-600 mt-1">
-            Отслеживайте стадию объекта, процент готовности, текущие СМР и точки
-            остановки (блокеры) на интерактивной Kanban-доске
-          </p>
+          <p className="text-sm text-graphite-600 mt-1">{tr.pageSubtitle}</p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
@@ -385,7 +391,7 @@ export function ConstructionTracker() {
                 setSelectedProjectKey(e.target.value);
                 setStageFilter("all");
               }}
-              aria-label="Выбор объекта строительства"
+              aria-label={tr.selectProjectAria}
               className="text-xs font-bold text-navy-950 bg-transparent focus:outline-none max-w-[280px]"
             >
               {projectOptions.map((p) => (
@@ -400,11 +406,11 @@ export function ConstructionTracker() {
             <button
               type="button"
               onClick={handleResetDemo}
-              title="Восстановить демо-задачи"
+              title={tr.resetDemoTitle}
               className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-graphite-200 bg-white text-xs font-medium text-graphite-600 hover:bg-graphite-100"
             >
               <RotateCcw className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Сброс демо</span>
+              <span className="hidden sm:inline">{tr.resetDemo}</span>
             </button>
           )}
 
@@ -425,19 +431,18 @@ export function ConstructionTracker() {
             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-navy-900 text-white text-xs font-semibold hover:bg-navy-800 shadow-sm transition-colors"
           >
             <Plus className="w-4 h-4" />
-            <span>Новая задача</span>
+            <span>{tr.newTaskBtn}</span>
           </button>
         </div>
       </div>
 
-      {/* HERO STATUS PANEL: Overall %, Current Stage, Active Works & Where It Stopped */}
+      {/* HERO STATUS PANEL */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-4">
-        {/* Overall Progress & Current Stage Card */}
         <div className="xl:col-span-5 bg-gradient-to-br from-navy-950 via-navy-900 to-navy-800 text-white rounded-2xl p-5 shadow-sm flex flex-col justify-between gap-4">
           <div className="flex items-start justify-between gap-4">
             <div>
               <span className="text-[11px] font-semibold uppercase tracking-wider text-sky-300">
-                Общая готовность объекта
+                {tr.overallReadiness}
               </span>
               <h2 className="text-base font-bold mt-1 leading-snug">
                 {selectedProjectName}
@@ -448,13 +453,14 @@ export function ConstructionTracker() {
                 {overallProgress}%
               </div>
               <div className="text-[11px] text-navy-200">
-                {projectTasks.filter((t) => t.status === "done").length} из{" "}
-                {projectTasks.length} этапов
+                {tr.stagesOf(
+                  projectTasks.filter((t) => t.status === "done").length,
+                  projectTasks.length
+                )}
               </div>
             </div>
           </div>
 
-          {/* Main Percentage Bar */}
           <div className="space-y-2">
             <div className="w-full h-3 rounded-full bg-white/15 overflow-hidden">
               <div
@@ -466,26 +472,27 @@ export function ConstructionTracker() {
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
               <span className="inline-flex items-center gap-1.5 text-sky-200 font-semibold">
                 <Hammer className="w-3.5 h-3.5" />
-                Текущая стадия: {currentActiveStage?.label}
+                {tr.currentStagePrefix}
+                {currentActiveStage?.label}
               </span>
               <span className="text-navy-200">
-                В работе: <strong className="text-white">{activeTasks.length}</strong>{" "}
-                • Остановлено:{" "}
+                {tr.inWorkShort}{" "}
+                <strong className="text-white">{activeTasks.length}</strong> •{" "}
+                {tr.stoppedShort}{" "}
                 <strong className="text-red-300">{blockedTasks.length}</strong>
               </span>
             </div>
           </div>
         </div>
 
-        {/* WHERE CONSTRUCTION STOPPED (Blockers) & CURRENT ACTIVE WORKS */}
         <div className="xl:col-span-7 grid grid-cols-1 md:grid-cols-2 gap-4">
-          {/* Where It Stopped / Blockers */}
+          {/* Blockers */}
           <div className="bg-white rounded-2xl border border-red-200 p-4 shadow-sm flex flex-col justify-between">
             <div>
               <div className="flex items-center justify-between gap-2 pb-2 border-b border-red-100">
                 <span className="inline-flex items-center gap-1.5 text-xs font-bold text-red-700">
                   <AlertOctagon className="w-4 h-4 text-red-600" />
-                  Где остановилась стройка (Блокеры)
+                  {tr.blockersTitle}
                 </span>
                 <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-red-50 text-red-700">
                   {blockedTasks.length}
@@ -496,58 +503,51 @@ export function ConstructionTracker() {
                 <div className="py-5 text-center space-y-1">
                   <CheckCircle2 className="w-6 h-6 text-emerald-500 mx-auto" />
                   <p className="text-xs font-semibold text-graphite-700">
-                    Остановок и критических блокеров нет
+                    {tr.noBlockersTitle}
                   </p>
                   <p className="text-[11px] text-graphite-500">
-                    Строительство идет по графику
+                    {tr.noBlockersSubtitle}
                   </p>
                 </div>
               ) : (
                 <div className="mt-2.5 space-y-2 max-h-[135px] overflow-y-auto pr-1">
-                  {blockedTasks.map((bt) => {
-                    const st = CONSTRUCTION_STAGES.find(
-                      (s) => s.id === bt.stage
-                    );
-                    return (
-                      <button
-                        key={bt.id}
-                        type="button"
-                        onClick={() =>
-                          setModalState({ mode: "edit", task: bt })
-                        }
-                        className="w-full text-left rounded-xl bg-red-50/70 hover:bg-red-50 border border-red-200/80 p-2.5 transition-colors"
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-[10.5px] font-bold text-red-700">
-                            {st?.shortLabel} • {bt.progress}%
-                          </span>
-                          <span className="text-[10px] text-red-600 font-semibold">
-                            На паузе
-                          </span>
-                        </div>
-                        <p className="text-xs font-bold text-graphite-900 mt-0.5 line-clamp-1">
-                          {bt.title}
+                  {blockedTasks.map((bt) => (
+                    <button
+                      key={bt.id}
+                      type="button"
+                      onClick={() => setModalState({ mode: "edit", task: bt })}
+                      className="w-full text-left rounded-xl bg-red-50/70 hover:bg-red-50 border border-red-200/80 p-2.5 transition-colors"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[10.5px] font-bold text-red-700">
+                          {tr.stages[bt.stage].shortLabel} • {bt.progress}%
+                        </span>
+                        <span className="text-[10px] text-red-600 font-semibold">
+                          {tr.pausedBadge}
+                        </span>
+                      </div>
+                      <p className="text-xs font-bold text-graphite-900 mt-0.5 line-clamp-1">
+                        {bt.title}
+                      </p>
+                      {bt.blockerReason && (
+                        <p className="text-[11px] text-red-800 mt-1 line-clamp-2 leading-snug">
+                          {bt.blockerReason}
                         </p>
-                        {bt.blockerReason && (
-                          <p className="text-[11px] text-red-800 mt-1 line-clamp-2 leading-snug">
-                            {bt.blockerReason}
-                          </p>
-                        )}
-                      </button>
-                    );
-                  })}
+                      )}
+                    </button>
+                  ))}
                 </div>
               )}
             </div>
           </div>
 
-          {/* Active Works Right Now */}
+          {/* Active Works */}
           <div className="bg-white rounded-2xl border border-graphite-200 p-4 shadow-sm flex flex-col justify-between">
             <div>
               <div className="flex items-center justify-between gap-2 pb-2 border-b border-graphite-100">
                 <span className="inline-flex items-center gap-1.5 text-xs font-bold text-navy-950">
                   <Clock className="w-4 h-4 text-sky-600" />
-                  Какие работы ведутся сейчас
+                  {tr.activeWorksTitle}
                 </span>
                 <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-sky-50 text-sky-800">
                   {activeTasks.length}
@@ -556,43 +556,36 @@ export function ConstructionTracker() {
 
               {activeTasks.length === 0 ? (
                 <div className="py-5 text-center text-xs text-graphite-500">
-                  Нет активных работ в колонке «В работе»
+                  {tr.noActiveWorks}
                 </div>
               ) : (
                 <div className="mt-2.5 space-y-2 max-h-[135px] overflow-y-auto pr-1">
-                  {activeTasks.map((at) => {
-                    const st = CONSTRUCTION_STAGES.find(
-                      (s) => s.id === at.stage
-                    );
-                    return (
-                      <button
-                        key={at.id}
-                        type="button"
-                        onClick={() =>
-                          setModalState({ mode: "edit", task: at })
-                        }
-                        className="w-full text-left rounded-xl bg-graphite-50 hover:bg-navy-50/50 border border-graphite-200 p-2.5 transition-colors"
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-[10.5px] font-semibold text-navy-800">
-                            {st?.shortLabel}
-                          </span>
-                          <span className="text-[11px] font-mono font-bold text-sky-700">
-                            {at.progress}%
-                          </span>
-                        </div>
-                        <p className="text-xs font-bold text-graphite-900 mt-0.5 line-clamp-1">
-                          {at.title}
-                        </p>
-                        <div className="w-full h-1.5 rounded-full bg-graphite-200 mt-1.5 overflow-hidden">
-                          <div
-                            className="h-full rounded-full bg-sky-600"
-                            style={{ width: `${at.progress}%` }}
-                          />
-                        </div>
-                      </button>
-                    );
-                  })}
+                  {activeTasks.map((at) => (
+                    <button
+                      key={at.id}
+                      type="button"
+                      onClick={() => setModalState({ mode: "edit", task: at })}
+                      className="w-full text-left rounded-xl bg-graphite-50 hover:bg-navy-50/50 border border-graphite-200 p-2.5 transition-colors"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[10.5px] font-semibold text-navy-800">
+                          {tr.stages[at.stage].shortLabel}
+                        </span>
+                        <span className="text-[11px] font-mono font-bold text-sky-700">
+                          {at.progress}%
+                        </span>
+                      </div>
+                      <p className="text-xs font-bold text-graphite-900 mt-0.5 line-clamp-1">
+                        {at.title}
+                      </p>
+                      <div className="w-full h-1.5 rounded-full bg-graphite-200 mt-1.5 overflow-hidden">
+                        <div
+                          className="h-full rounded-full bg-sky-600"
+                          style={{ width: `${at.progress}%` }}
+                        />
+                      </div>
+                    </button>
+                  ))}
                 </div>
               )}
             </div>
@@ -600,17 +593,14 @@ export function ConstructionTracker() {
         </div>
       </div>
 
-      {/* 6-STAGE VISUAL PIPELINE (Filterable by clicking any stage) */}
+      {/* 6-STAGE PIPELINE */}
       <div className="bg-white rounded-2xl border border-graphite-200 p-4 shadow-sm space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h2 className="text-sm font-bold text-navy-950">
-              Стадии строительства объекта (прогресс по этапам)
+              {tr.pipelineTitle}
             </h2>
-            <p className="text-xs text-graphite-500">
-              Нажмите на любую стадию, чтобы отфильтровать карточки на
-              Trello-доске ниже
-            </p>
+            <p className="text-xs text-graphite-500">{tr.pipelineSubtitle}</p>
           </div>
 
           {stageFilter !== "all" && (
@@ -619,7 +609,7 @@ export function ConstructionTracker() {
               onClick={() => setStageFilter("all")}
               className="px-2.5 py-1 rounded-lg bg-navy-50 text-navy-900 border border-navy-200 text-xs font-semibold hover:bg-navy-100"
             >
-              Показать все стадии
+              {tr.showAllStages}
             </button>
           )}
         </div>
@@ -650,18 +640,18 @@ export function ConstructionTracker() {
               >
                 <div className="flex items-center justify-between gap-1 mb-1">
                   <span className="text-[10px] font-bold uppercase tracking-wider text-graphite-500">
-                    Этап {st.order}
+                    {tr.stagePrefix} {st.order}
                   </span>
                   {st.blockedCount > 0 ? (
                     <span className="inline-flex items-center gap-0.5 text-[10px] font-bold text-red-700">
                       <PauseCircle className="w-3 h-3" />
-                      Стоп
+                      {tr.stopTag}
                     </span>
                   ) : st.isDone ? (
                     <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
                   ) : isCurrent ? (
                     <span className="text-[10px] font-bold text-sky-700">
-                      Сейчас
+                      {tr.nowTag}
                     </span>
                   ) : null}
                 </div>
@@ -671,7 +661,9 @@ export function ConstructionTracker() {
                 </div>
 
                 <div className="mt-2 flex items-center justify-between text-[11px]">
-                  <span className="text-graphite-500">{st.count} задач</span>
+                  <span className="text-graphite-500">
+                    {st.count} {tr.tasksUnit}
+                  </span>
                   <span className="font-mono font-bold text-navy-900">
                     {st.progress}%
                   </span>
@@ -695,14 +687,13 @@ export function ConstructionTracker() {
         </div>
       </div>
 
-      {/* TRELLO KANBAN BOARD (5 Drag & Drop Columns) */}
+      {/* TRELLO KANBAN BOARD */}
       <div className="space-y-3">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
             <Kanban className="w-4 h-4 text-navy-800" />
             <h2 className="text-sm font-bold text-navy-950">
-              Планировщик работ (Trello Kanban — перетаскивайте карточки между
-              статусами)
+              {tr.kanbanTitle}
             </h2>
           </div>
         </div>
@@ -711,6 +702,7 @@ export function ConstructionTracker() {
           {TRACKER_COLUMNS.map((col) => {
             const colTasks = visibleTasks.filter((t) => t.status === col.id);
             const isDropTarget = dragOverColumn === col.id;
+            const colCopy = tr.columns[col.id];
 
             return (
               <div
@@ -739,7 +731,6 @@ export function ConstructionTracker() {
                     : "bg-graphite-100/75 border-graphite-200"
                 }`}
               >
-                {/* Column Header */}
                 <div className="p-3 border-b border-graphite-200/80 flex items-center justify-between gap-2 bg-white/80 rounded-t-lg">
                   <div className="min-w-0">
                     <div className="flex items-center gap-1.5">
@@ -747,11 +738,11 @@ export function ConstructionTracker() {
                         className={`w-2 h-2 rounded-full shrink-0 ${col.headerDotClass}`}
                       />
                       <h3 className="text-xs font-bold text-navy-950 truncate">
-                        {col.title}
+                        {colCopy.title}
                       </h3>
                     </div>
                     <p className="text-[10.5px] text-graphite-500 mt-0.5 truncate">
-                      {col.subtitle}
+                      {colCopy.subtitle}
                     </p>
                   </div>
                   <span
@@ -761,13 +752,8 @@ export function ConstructionTracker() {
                   </span>
                 </div>
 
-                {/* Column Cards */}
                 <div className="p-2.5 space-y-2.5 flex-1">
                   {colTasks.map((task) => {
-                    const stageMeta = CONSTRUCTION_STAGES.find(
-                      (s) => s.id === task.stage
-                    );
-                    const priorityMeta = PRIORITY_META[task.priority];
                     const doneChecks = task.checklist.filter(
                       (c) => c.done
                     ).length;
@@ -793,17 +779,16 @@ export function ConstructionTracker() {
                             : "border-graphite-200 hover:border-navy-300"
                         }`}
                       >
-                        {/* Top Badges + Edit Trigger */}
                         <div className="flex items-center justify-between gap-1.5">
                           <div className="flex flex-wrap items-center gap-1 min-w-0">
                             <GripVertical className="w-3.5 h-3.5 text-graphite-300 shrink-0" />
                             <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-navy-50 text-navy-800 border border-navy-200/60 truncate">
-                              {stageMeta?.shortLabel}
+                              {tr.stages[task.stage].shortLabel}
                             </span>
                             <span
-                              className={`text-[10px] font-semibold px-1.5 py-0.5 rounded ${priorityMeta.className}`}
+                              className={`text-[10px] font-semibold px-1.5 py-0.5 rounded ${PRIORITY_STYLE[task.priority]}`}
                             >
-                              {priorityMeta.label}
+                              {tr.priorities[task.priority]}
                             </span>
                           </div>
                           <button
@@ -811,14 +796,13 @@ export function ConstructionTracker() {
                             onClick={() =>
                               setModalState({ mode: "edit", task })
                             }
-                            aria-label="Редактировать задачу"
+                            aria-label={tr.editTaskAria}
                             className="p-1 rounded text-graphite-400 hover:text-navy-900 hover:bg-graphite-100 shrink-0"
                           >
                             <Pencil className="w-3.5 h-3.5" />
                           </button>
                         </div>
 
-                        {/* Title */}
                         <button
                           type="button"
                           onClick={() => setModalState({ mode: "edit", task })}
@@ -827,18 +811,20 @@ export function ConstructionTracker() {
                           {task.title}
                         </button>
 
-                        {/* Blocker Alert */}
                         {task.blockerReason && (
                           <div className="rounded-lg bg-red-50 border border-red-200 px-2 py-1.5 text-[10.5px] text-red-800 leading-snug">
-                            <strong className="font-bold">Остановка: </strong>
+                            <strong className="font-bold">
+                              {tr.stopPrefix}
+                            </strong>
                             {task.blockerReason}
                           </div>
                         )}
 
-                        {/* Progress Bar (%) */}
                         <div className="space-y-1">
                           <div className="flex items-center justify-between text-[10.5px]">
-                            <span className="text-graphite-500">Готовность</span>
+                            <span className="text-graphite-500">
+                              {tr.readinessLabel}
+                            </span>
                             <span className="font-mono font-bold text-navy-900">
                               {task.progress}%
                             </span>
@@ -857,7 +843,6 @@ export function ConstructionTracker() {
                           </div>
                         </div>
 
-                        {/* Metadata & Quick Create Act Link */}
                         <div className="pt-1.5 border-t border-graphite-100 flex flex-wrap items-center justify-between gap-1.5 text-[10.5px] text-graphite-500">
                           <div className="flex flex-wrap items-center gap-2 min-w-0">
                             {task.checklist.length > 0 && (
@@ -877,11 +862,11 @@ export function ConstructionTracker() {
                           {task.linkedTemplateId && (
                             <Link
                               href={`/editor?template=${task.linkedTemplateId}`}
-                              title="Создать исполнительный акт по этой работе"
+                              title={tr.actBtnTitle}
                               className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-navy-50 hover:bg-navy-100 text-navy-800 font-semibold transition-colors"
                             >
                               <FilePlus2 className="w-3 h-3" />
-                              <span>Акт</span>
+                              <span>{tr.actBtn}</span>
                             </Link>
                           )}
                         </div>
@@ -896,7 +881,6 @@ export function ConstructionTracker() {
                     );
                   })}
 
-                  {/* Quick Add Card in Column */}
                   <button
                     type="button"
                     onClick={() =>
@@ -914,7 +898,7 @@ export function ConstructionTracker() {
                     className="w-full py-2 px-2.5 rounded-lg border border-dashed border-graphite-300 text-xs font-medium text-graphite-500 hover:text-navy-900 hover:border-navy-400 hover:bg-white transition-colors flex items-center justify-center gap-1"
                   >
                     <Plus className="w-3.5 h-3.5" />
-                    <span>Добавить карточку</span>
+                    <span>{tr.addCardBtn}</span>
                   </button>
                 </div>
               </div>
@@ -923,7 +907,6 @@ export function ConstructionTracker() {
         </div>
       </div>
 
-      {/* Create / Edit Task Modal */}
       {modalState && (
         <TaskModal
           mode={modalState.mode}

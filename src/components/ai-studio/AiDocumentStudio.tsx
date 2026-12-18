@@ -22,6 +22,7 @@ import {
   AiStudioStyle,
 } from "@/types/document";
 import { useLanguage } from "@/lib/i18n/LanguageContext";
+import { NEW_MODULES_I18N } from "@/lib/i18n/newModulesTranslations";
 import { exportA4ElementToPdf } from "@/lib/pdfExport";
 
 interface StudioMessage {
@@ -33,54 +34,18 @@ interface StudioMessage {
 
 const STUDIO_STORAGE_KEY = "abrigada_ai_studio_v1";
 
-const CATEGORIES: Array<{ id: AiStudioCategory; label: string }> = [
-  { id: "tz", label: "Техническое задание (ТЗ)" },
-  { id: "ppr", label: "ППР (Проект производства работ)" },
-  { id: "explanatory", label: "Пояснительная записка" },
-  { id: "inspection", label: "Отчет технадзора" },
-  { id: "defect", label: "Дефектная ведомость" },
-  { id: "letter", label: "Письмо / Служебная записка" },
-  { id: "analytics", label: "Сводный отчет по объекту" },
-  { id: "custom", label: "Свободный документ по промпту" },
+const CATEGORY_KEYS: AiStudioCategory[] = [
+  "tz",
+  "ppr",
+  "explanatory",
+  "inspection",
+  "defect",
+  "letter",
+  "analytics",
+  "custom",
 ];
 
 const PAGE_PRESETS = [1, 2, 3, 5, 8];
-
-const PROMPT_EXAMPLES: Array<{
-  label: string;
-  category: AiStudioCategory;
-  pages: number;
-  prompt: string;
-}> = [
-  {
-    label: "ППР на монолит (3 стр.)",
-    category: "ppr",
-    pages: 3,
-    prompt:
-      "Составь ППР на устройство монолитного каркаса (колонны, пилоны и перекрытия) объёмом 3 страницы с таблицей допусков по СП РК 5.03-107-2013 и мерами БиОТ.",
-  },
-  {
-    label: "Дефектная ведомость (2 стр.)",
-    category: "defect",
-    pages: 2,
-    prompt:
-      "Подготовь дефектную ведомость на 2 страницы по результатам обследования трещин в стяжке пола и отслоения штукатурки с перечнем восстановительных работ.",
-  },
-  {
-    label: "ТЗ на электромонтаж (5 стр.)",
-    category: "tz",
-    pages: 5,
-    prompt:
-      "Напиши подробное Техническое задание на 5 страниц для подрядчика по электромонтажным работам 0,4 кВ, заземлению и молниезащите по ПУЭ РК с матрицей рисков и приемкой.",
-  },
-  {
-    label: "Письмо заказчику (1 стр.)",
-    category: "letter",
-    pages: 1,
-    prompt:
-      "Напиши официальное письмо Заказчику объемом 1 страница о необходимости согласования замены марки бетона с В25 на В30 и корректировки графика работ.",
-  },
-];
 
 function renderSimpleMarkdown(content: string): React.ReactNode {
   const lines = content.split("\n");
@@ -90,8 +55,11 @@ function renderSimpleMarkdown(content: string): React.ReactNode {
   while (i < lines.length) {
     const line = lines[i];
 
-    // Markdown table block
-    if (line.trim().startsWith("|") && i + 1 < lines.length && lines[i + 1].includes("---")) {
+    if (
+      line.trim().startsWith("|") &&
+      i + 1 < lines.length &&
+      lines[i + 1].includes("---")
+    ) {
       const headerCells = line
         .split("|")
         .map((c) => c.trim())
@@ -212,6 +180,7 @@ function renderInlineBold(text: string): React.ReactNode {
 
 export function AiDocumentStudio() {
   const { language } = useLanguage();
+  const tr = NEW_MODULES_I18N[language].studio;
   const previewRef = useRef<HTMLDivElement>(null);
 
   const [docCategory, setDocCategory] = useState<AiStudioCategory>("ppr");
@@ -228,17 +197,26 @@ export function AiDocumentStudio() {
   const [copied, setCopied] = useState(false);
   const [viewMode, setViewMode] = useState<"preview" | "edit">("preview");
 
-  const [docTitle, setDocTitle] = useState("Новый документ AI-студии");
+  const [docTitle, setDocTitle] = useState(tr.defaultDocTitle);
   const [docContent, setDocContent] = useState("");
   const [messages, setMessages] = useState<StudioMessage[]>([
     {
       id: "init",
       role: "assistant",
-      text: "Привет! Я отдельный универсальный AI-помощник для любых строительных и деловых документов (помимо исполнительных актов). Задайте тип документа, нужное количество страниц, стиль и напишите промпт — я сформирую и помогу доработать документ.",
+      text: tr.welcome,
     },
   ]);
 
-  // Restore saved studio draft
+  // Sync welcome message & default title with active language
+  useEffect(() => {
+    setMessages((prev) =>
+      prev.map((m) => (m.id === "init" ? { ...m, text: tr.welcome } : m))
+    );
+    if (!docContent.trim()) {
+      setDocTitle(tr.defaultDocTitle);
+    }
+  }, [tr.welcome, tr.defaultDocTitle, docContent]);
+
   useEffect(() => {
     try {
       const raw = window.localStorage.getItem(STUDIO_STORAGE_KEY);
@@ -254,7 +232,7 @@ export function AiDocumentStudio() {
       if (parsed.docCategory) setDocCategory(parsed.docCategory);
       if (parsed.targetPages) setTargetPages(parsed.targetPages);
     } catch {
-      // Ignore invalid local storage
+      // Ignore invalid storage
     }
   }, []);
 
@@ -265,7 +243,7 @@ export function AiDocumentStudio() {
         JSON.stringify({ docTitle, docContent, docCategory, targetPages })
       );
     } catch {
-      // Ignore storage quota errors
+      // Ignore quota errors
     }
   }, [docTitle, docContent, docCategory, targetPages]);
 
@@ -320,7 +298,7 @@ export function AiDocumentStudio() {
 
       const data = (await res.json()) as AiStudioResponse & { error?: string };
       if (!res.ok) {
-        throw new Error(data.error || "Ошибка генерации AI-студии");
+        throw new Error(data.error || tr.errorFallback);
       }
 
       setDocTitle(data.title);
@@ -331,7 +309,7 @@ export function AiDocumentStudio() {
           id: `a-${Date.now()}`,
           role: "assistant",
           text: data.reply,
-          meta: `${data.model} • ~${data.estimatedPages} стр. A4 • ${data.wordCount} слов`,
+          meta: `${data.model} • ~${data.estimatedPages} ${tr.pageUnitShort} A4 • ${data.wordCount} ${tr.wordsUnit}`,
         },
       ]);
     } catch (err) {
@@ -340,10 +318,7 @@ export function AiDocumentStudio() {
         {
           id: `e-${Date.now()}`,
           role: "assistant",
-          text:
-            err instanceof Error
-              ? err.message
-              : "Не удалось сформировать документ.",
+          text: err instanceof Error ? err.message : tr.errorFallback,
         },
       ]);
     } finally {
@@ -385,12 +360,12 @@ export function AiDocumentStudio() {
 
   const handleReset = () => {
     setDocContent("");
-    setDocTitle("Новый документ AI-студии");
+    setDocTitle(tr.defaultDocTitle);
     setMessages([
       {
         id: `reset-${Date.now()}`,
         role: "assistant",
-        text: "Холст очищен. Задайте параметры объёма и напишите новый промпт!",
+        text: tr.resetWelcome,
       },
     ]);
   };
@@ -404,12 +379,9 @@ export function AiDocumentStudio() {
             <span className="w-8 h-8 rounded-lg bg-navy-900 text-sky-300 flex items-center justify-center">
               <Bot className="w-4 h-4" />
             </span>
-            AI-Помощник по документам (Промпт-студия)
+            {tr.pageTitle}
           </h1>
-          <p className="text-sm text-graphite-600 mt-1">
-            Отдельный универсальный ИИ-помощник: задавайте тип документа,
-            количество страниц, структуру и содержание произвольным промптом
-          </p>
+          <p className="text-sm text-graphite-600 mt-1">{tr.pageSubtitle}</p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -419,7 +391,7 @@ export function AiDocumentStudio() {
             className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-graphite-300 bg-white text-xs font-semibold text-graphite-700 hover:bg-graphite-50"
           >
             <Trash2 className="w-3.5 h-3.5" />
-            <span>Новый документ</span>
+            <span>{tr.newDocBtn}</span>
           </button>
           <button
             type="button"
@@ -430,12 +402,12 @@ export function AiDocumentStudio() {
             {copied ? (
               <>
                 <Check className="w-3.5 h-3.5 text-emerald-600" />
-                <span className="text-emerald-700">Скопировано</span>
+                <span className="text-emerald-700">{tr.copiedBtn}</span>
               </>
             ) : (
               <>
                 <Copy className="w-3.5 h-3.5" />
-                <span>Копировать</span>
+                <span>{tr.copyBtn}</span>
               </>
             )}
           </button>
@@ -446,7 +418,7 @@ export function AiDocumentStudio() {
             className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-graphite-300 bg-white text-xs font-semibold text-graphite-700 hover:bg-graphite-50 disabled:opacity-50"
           >
             <FileCode2 className="w-3.5 h-3.5 text-navy-800" />
-            <span>Скачать .md</span>
+            <span>{tr.downloadMdBtn}</span>
           </button>
           <button
             type="button"
@@ -459,30 +431,30 @@ export function AiDocumentStudio() {
             ) : (
               <Download className="w-3.5 h-3.5" />
             )}
-            <span>Скачать PDF (A4)</span>
+            <span>{tr.downloadPdfBtn}</span>
           </button>
         </div>
       </div>
 
       {/* Split-Screen Studio */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
-        {/* LEFT PANEL: Document Controls + Multi-Turn Prompt Chat */}
         <div className="xl:col-span-5 space-y-4">
           {/* Parameters Card */}
           <div className="bg-white rounded-xl border border-graphite-200 p-4 shadow-sm space-y-3.5">
             <div className="flex items-center justify-between pb-2 border-b border-graphite-100">
               <span className="text-xs font-bold uppercase tracking-wider text-navy-950">
-                Параметры генерации документа
+                {tr.paramsTitle}
               </span>
               <span className="text-[11px] font-semibold text-navy-700 bg-navy-50 px-2 py-0.5 rounded">
-                Цель: {targetPages} стр. A4
+                {tr.targetPrefix}
+                {targetPages} {tr.pageUnitShort} A4
               </span>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="sm:col-span-2">
                 <label className="block text-[11px] font-semibold text-graphite-600 mb-1">
-                  Тип документа
+                  {tr.docTypeLabel}
                 </label>
                 <select
                   value={docCategory}
@@ -491,9 +463,9 @@ export function AiDocumentStudio() {
                   }
                   className="w-full px-3 py-2 text-xs font-medium rounded-lg border border-graphite-300 bg-white focus:outline-none focus:ring-2 focus:ring-navy-800/20"
                 >
-                  {CATEGORIES.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.label}
+                  {CATEGORY_KEYS.map((key) => (
+                    <option key={key} value={key}>
+                      {tr.categories[key]}
                     </option>
                   ))}
                 </select>
@@ -501,21 +473,20 @@ export function AiDocumentStudio() {
 
               <div className="sm:col-span-2">
                 <label className="block text-[11px] font-semibold text-graphite-600 mb-1">
-                  Объект строительства (контекст)
+                  {tr.projectContextLabel}
                 </label>
                 <input
                   type="text"
                   value={projectName}
                   onChange={(e) => setProjectName(e.target.value)}
-                  placeholder="ЖК «Nomad Residence», Блок А..."
+                  placeholder={tr.projectContextPlaceholder}
                   className="w-full px-3 py-1.5 text-xs rounded-lg border border-graphite-300"
                 />
               </div>
 
-              {/* Target Page Count Picker */}
               <div className="sm:col-span-2">
                 <label className="block text-[11px] font-semibold text-graphite-600 mb-1.5">
-                  Объем / Количество страниц A4
+                  {tr.pagesLabel}
                 </label>
                 <div className="flex flex-wrap items-center gap-1.5">
                   {PAGE_PRESETS.map((pg) => (
@@ -529,7 +500,7 @@ export function AiDocumentStudio() {
                           : "bg-white text-graphite-700 border-graphite-300 hover:bg-graphite-50"
                       }`}
                     >
-                      {pg} стр.
+                      {pg} {tr.pageUnitShort}
                     </button>
                   ))}
                   <input
@@ -542,7 +513,7 @@ export function AiDocumentStudio() {
                         Math.max(1, Math.min(12, Number(e.target.value) || 1))
                       )
                     }
-                    title="Произвольное число страниц (1–12)"
+                    title={tr.customPagesTitle}
                     className="w-16 px-2 py-1.5 text-xs font-mono font-bold text-center rounded-lg border border-graphite-300"
                   />
                 </div>
@@ -550,7 +521,7 @@ export function AiDocumentStudio() {
 
               <div>
                 <label className="block text-[11px] font-semibold text-graphite-600 mb-1">
-                  Детализация
+                  {tr.detailLabel}
                 </label>
                 <select
                   value={detailLevel}
@@ -559,24 +530,26 @@ export function AiDocumentStudio() {
                   }
                   className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-graphite-300 bg-white"
                 >
-                  <option value="concise">Краткий</option>
-                  <option value="standard">Стандартный</option>
-                  <option value="detailed">Развёрнутый</option>
+                  <option value="concise">{tr.details.concise}</option>
+                  <option value="standard">{tr.details.standard}</option>
+                  <option value="detailed">{tr.details.detailed}</option>
                 </select>
               </div>
 
               <div>
                 <label className="block text-[11px] font-semibold text-graphite-600 mb-1">
-                  Стиль документа
+                  {tr.styleLabel}
                 </label>
                 <select
                   value={style}
                   onChange={(e) => setStyle(e.target.value as AiStudioStyle)}
                   className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-graphite-300 bg-white"
                 >
-                  <option value="official_kz">Официально-деловой (РК)</option>
-                  <option value="technical_snrk">Технический (СН РК / ГОСТ)</option>
-                  <option value="executive">Управленческий / Отчет</option>
+                  <option value="official_kz">{tr.styles.official_kz}</option>
+                  <option value="technical_snrk">
+                    {tr.styles.technical_snrk}
+                  </option>
+                  <option value="executive">{tr.styles.executive}</option>
                 </select>
               </div>
             </div>
@@ -587,10 +560,10 @@ export function AiDocumentStudio() {
             <div className="px-4 py-2.5 bg-navy-950 text-white flex items-center justify-between text-xs font-semibold">
               <span className="inline-flex items-center gap-1.5">
                 <Sparkles className="w-3.5 h-3.5 text-sky-300" />
-                Диалог с AI-помощником
+                {tr.chatHeader}
               </span>
               <span className="text-[10.5px] text-navy-200">
-                Промпты по объему и содержанию
+                {tr.chatSubheader}
               </span>
             </div>
 
@@ -621,15 +594,14 @@ export function AiDocumentStudio() {
               {loading && (
                 <div className="flex items-center gap-2 text-xs text-graphite-500">
                   <Loader2 className="w-3.5 h-3.5 animate-spin text-navy-800" />
-                  <span>AI генерирует документ по вашим параметрам...</span>
+                  <span>{tr.generating}</span>
                 </div>
               )}
             </div>
 
-            {/* Quick Prompt Presets + Input */}
             <div className="p-3 border-t border-graphite-200 bg-graphite-50 space-y-2">
               <div className="flex flex-wrap gap-1.5">
-                {PROMPT_EXAMPLES.map((ex) => (
+                {tr.examples.map((ex) => (
                   <button
                     key={ex.label}
                     type="button"
@@ -666,9 +638,7 @@ export function AiDocumentStudio() {
                     }
                   }}
                   placeholder={
-                    docContent
-                      ? "Уточните задачу: «Увеличь до 5 страниц и добавь таблицу рисков и блок подписей»..."
-                      : "Опишите нужный документ: тему, содержание, количество страниц, таблицы..."
+                    docContent ? tr.placeholderRefine : tr.placeholderNew
                   }
                   className="flex-1 px-3 py-2 text-xs rounded-lg border border-graphite-300 bg-white focus:outline-none focus:ring-2 focus:ring-navy-800/20 resize-none"
                 />
@@ -684,9 +654,8 @@ export function AiDocumentStudio() {
           </div>
         </div>
 
-        {/* RIGHT PANEL: Document Preview / Direct Editor + Page Metrics */}
+        {/* RIGHT PANEL */}
         <div className="xl:col-span-7 space-y-3">
-          {/* Metrics & View Mode Bar */}
           <div className="bg-white rounded-xl border border-graphite-200 px-4 py-3 shadow-sm flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-3 text-xs">
               <span className="inline-flex items-center gap-1.5 font-bold text-navy-950">
@@ -695,10 +664,14 @@ export function AiDocumentStudio() {
               </span>
               <div className="flex items-center gap-2 text-[11px] text-graphite-600">
                 <span className="px-2 py-0.5 rounded bg-navy-50 text-navy-900 font-bold border border-navy-200/70">
-                  ~{metrics.pages} стр. A4
+                  ~{metrics.pages} {tr.pageUnitShort} A4
                 </span>
-                <span>{metrics.words} слов</span>
-                <span>• {metrics.sections} разд.</span>
+                <span>
+                  {metrics.words} {tr.wordsUnit}
+                </span>
+                <span>
+                  • {metrics.sections} {tr.sectionsUnit}
+                </span>
               </div>
             </div>
 
@@ -713,7 +686,7 @@ export function AiDocumentStudio() {
                 }`}
               >
                 <Eye className="w-3.5 h-3.5" />
-                <span>Просмотр A4</span>
+                <span>{tr.previewTab}</span>
               </button>
               <button
                 type="button"
@@ -725,24 +698,21 @@ export function AiDocumentStudio() {
                 }`}
               >
                 <Edit3 className="w-3.5 h-3.5" />
-                <span>Редактор</span>
+                <span>{tr.editorTab}</span>
               </button>
             </div>
           </div>
 
-          {/* Document Canvas */}
           {!docContent.trim() ? (
             <div className="bg-white rounded-xl border border-dashed border-graphite-300 p-14 text-center space-y-3">
               <div className="w-12 h-12 rounded-xl bg-navy-50 text-navy-800 flex items-center justify-center mx-auto">
                 <Sparkles className="w-6 h-6" />
               </div>
               <h2 className="text-base font-bold text-navy-950">
-                Готовый документ появится здесь
+                {tr.emptyTitle}
               </h2>
               <p className="text-xs text-graphite-500 max-w-md mx-auto leading-relaxed">
-                Выберите тип документа и желаемое количество страниц слева,
-                затем введите промпт или нажмите на один из готовых примеров
-                (например, «ППР на монолит (3 стр.)»).
+                {tr.emptySubtitle}
               </p>
             </div>
           ) : viewMode === "edit" ? (

@@ -308,6 +308,137 @@ function buildSmartMockStudioDocument(req: {
   };
 }
 
+function buildLocalizedMockStudioDocument(req: {
+  prompt: string;
+  docCategory: AiStudioCategory;
+  targetPages: number;
+  detailLevel: AiDetailLevel;
+  style: AiStudioStyle;
+  language: AppLanguage;
+  projectName: string;
+  currentContent: string;
+}): AiStudioResponse {
+  if (req.language === "ru") {
+    return buildSmartMockStudioDocument(req);
+  }
+
+  const effectivePages = extractRequestedPagesFromPrompt(
+    req.prompt,
+    req.targetPages
+  );
+  const objTitle =
+    req.projectName.trim() ||
+    (req.language === "kz"
+      ? "«Nomad Residence» ТК, А блогы (Астана қ.)"
+      : 'RC "Nomad Residence", Block A (Astana)');
+  const today = new Date().toLocaleDateString(
+    req.language === "en" ? "en-GB" : "kk-KZ"
+  );
+
+  if (req.language === "kz") {
+    const kzTitles: Record<AiStudioCategory, string> = {
+      tz: "ТЕХНИКАЛЫҚ ТАПСЫРМА",
+      ppr: "ЖҰМЫС ӨНДІРІСІНІҢ ЖОБАСЫ (ЖӨЖ)",
+      explanatory: "ТҮСІНДІРМЕ ЖАЗБА",
+      inspection: "ТЕХНИКАЛЫҚ ҚАДАҒАЛАУ ЕСЕБІ",
+      defect: "АҚАУЛЫҚ ВЕДОМОСЫ",
+      letter: "РЕСМИ ХАТ / ҚЫЗМЕТТІК ЖАЗБА",
+      analytics: "ҚҰРЫЛЫС БАРЫСЫ БОЙЫНША ЖИЫНТЫҚ ЕСЕП",
+      custom: "ПАЙДАЛАНУШЫ ПРОМПТЫ БОЙЫНША ҚҰЖАТ",
+    };
+    const title = kzTitles[req.docCategory] ?? kzTitles.custom;
+    const sections: string[] = [
+      `# ${title}\n\n**Нысан:** ${objTitle} • **Күні:** ${today} • **Мақсатты көлем:** ${effectivePages} бет A4\n\n---`,
+      `## 1. Жалпы ережелер және құжаттың мақсаты\n\nОсы құжат келесі сұрау негізінде әзірленді: *«${req.prompt.trim()}»*. Құжат «${objTitle}» нысанындағы құрылыс-монтаж жұмыстарының құрамын, технологиялық талаптарын, сапаны бақылау тәртібін және тараптардың жауапкершілігін айқындайды. Барлық талаптар Қазақстан Республикасының ҚР ҚН 1.03-00-2022, ҚР ЕЖ 1.03-106-2012 және қолданыстағы МЕМСТ / ҚР СТ стандарттарына сәйкес келеді.`,
+      `## 2. Негізгі техникалық талаптар мен жұмыстардың мазмұны\n\n- **Алаңды дайындау және геодезия:** ҚР ЕЖ 1.03-102-2014 бойынша негізгі осьтерді шығару және биіктік реперлерін бекіту.\n- **Кіріс бақылауы:** барлық материалдар мен конструкцияларда ҚР СТ / ЕАЭО сәйкестік сертификаттары мен сапа паспорттары болуы міндетті.\n- **Операциялық бақылау:** ҚР ЕЖ 5.03-107-2013 шектеулері мен сейсмикалық нормалардың (ҚР ҚН 2.03-30-2017) сақталуын бақылау.\n- **Атқарушы құжаттама:** ЖЖКА, ОЖА (№ 2В нысаны), ЖКҚА және зертханалық хаттамаларды уақтылы ресімдеу.`,
+    ];
+
+    if (effectivePages >= 2 || req.detailLevel !== "concise") {
+      sections.push(
+        `## 3. Сапаны бақылау және қабылдау кестесі\n\n| Бақылау кезеңі | Тексерілетін параметрлер | Бақылау әдісі | Нормативтік құжат |\n|---|---|---|---|\n| Кіріс бақылауы | Маркасы, класы, ҚР СТ сертификаты | Құжаттық және визуалды | Кіріс бақылау журналы |\n| Операциялық бақылау | Осьтер, белгілер, тіктік, қорғаныс қабаты | Тахеометр, нивелир | ҚР ЕЖ 5.03-107-2013 |\n| Зертханалық бақылау | Бетон беріктігі (7/28 тәул.), тығыздық | Аккредиттелген зертхана | ≥ 100% жобалық беріктік |\n| Қабылдау бақылауы | Атқарушы құжаттама пакеті | Комиссия (Тапсырыс беруші, Техқадағалау) | ЖЖКА, ЖКҚА, ОЖА |`
+      );
+    }
+
+    if (effectivePages >= 3 || req.detailLevel === "detailed") {
+      sections.push(
+        `## 4. Еңбекті қорғау, қауіпсіздік және тәуекелдерді басқару\n\nЖұмыстар бекітілген ЖӨЖ негізінде, барлық қызметкерлерге нұсқама өткізіліп, сертификатталған ЖҚҚ (каскалар, биіктіктегі сақтандыру белдіктері) қамтамасыз етілген жағдайда ғана жүргізіледі. Тоқтау (блокер) туындаған кезде 24 сағат ішінде Тапсырыс беруші мен Техникалық қадағалауға хабарланады.`
+      );
+    }
+
+    if (effectivePages >= 5) {
+      sections.push(
+        `## 5. Тәуекелдер матрицасы және ресурстар\n\n| № | Тәуекел | Ықтималдығы | Алдын алу шаралары |\n|---|---|---|---|\n| 1 | Зертхана хаттамасының кешігуі | Орташа | 3, 7 және 28 тәулікке параллель үлгілер алу |\n| 2 | Сертификатталған материалдардың кешігуі | Орташа | 14 күн бұрын жеткізу кестесін бекіту |\n| 3 | Геометриялық ауытқулар | Төмен | Әр қабатта тәуелсіз геодезиялық бақылау |`
+      );
+    }
+
+    sections.push(
+      `## Қорытынды және тараптардың қолдары\n\n- **Тапсырыс беруші:** _______________________ / Аты-жөні / Күні: ${today}\n- **Техникалық қадағалау:** _______________________ / Аты-жөні / Күні: ${today}\n- **Әзірлеген (ӨТБ инженері):** _______________________ / Аты-жөні / Күні: ${today}`
+    );
+
+    const content = sections.join("\n\n");
+    const stats = computeDocStats(content);
+    return {
+      mode: "mock",
+      model: "ҚР AI-Студиясы (Mock-режим)",
+      title: `${title} — ${objTitle}`,
+      reply: `Сіздің промптыңыз бойынша «${title}» құжаты дайындалды (~${stats.estimatedPages} бет A4, ${stats.wordCount} сөз). Қосымша бөлім немесе кесте қосу үшін нақтылау жаза аласыз.`,
+      content,
+      ...stats,
+    };
+  }
+
+  // English Mock Studio Document
+  const enTitles: Record<AiStudioCategory, string> = {
+    tz: "TERMS OF REFERENCE (ToR)",
+    ppr: "WORK EXECUTION PLAN (METHOD STATEMENT)",
+    explanatory: "TECHNICAL EXPLANATORY NOTE",
+    inspection: "TECHNICAL SUPERVISION INSPECTION REPORT",
+    defect: "DEFECT LIST & REMEDIATION SCHEDULE",
+    letter: "OFFICIAL LETTER / MEMORANDUM",
+    analytics: "CONSTRUCTION PROGRESS EXECUTIVE SUMMARY",
+    custom: "CUSTOM AI STUDIO DOCUMENT",
+  };
+  const title = enTitles[req.docCategory] ?? enTitles.custom;
+  const sections: string[] = [
+    `# ${title}\n\n**Site:** ${objTitle} • **Date:** ${today} • **Target Length:** ${effectivePages} pp. A4\n\n---`,
+    `## 1. Purpose and Scope\n\nThis document has been prepared per your prompt: *"${req.prompt.trim()}"*. It defines technical scope, execution sequence, quality assurance tolerances, and stakeholder responsibilities for **${objTitle}** in compliance with Republic of Kazakhstan building regulations (**SN RK 1.03-00-2022**, **SP RK 1.03-106-2012**, **ST RK**, and **GOST**).`,
+    `## 2. Core Technical Requirements\n\n- **Site Survey & Layout:** Establish and verify main grid axes and elevation benchmarks per **SP RK 1.03-102-2014**.\n- **Incoming Material Control:** 100% of supplied materials and precast elements must carry valid **ST RK / EAEU** conformity certificates and manufacturer quality passports.\n- **Execution & Tolerances:** Adhere strictly to approved IFC drawings, **SP RK 5.03-107-2013**, and seismic design rules (**SN RK 2.03-30-2017**).\n- **Executive Documentation:** Timely issuance and sign-off of AOSR, AVR (Form 2V), APPOK, as-built surveys, and accredited lab reports.`,
+  ];
+
+  if (effectivePages >= 2 || req.detailLevel !== "concise") {
+    sections.push(
+      `## 3. Quality Control & Acceptance Matrix\n\n| Control Stage | Inspected Parameters | Verification Method | Acceptance Criteria |\n|---|---|---|---|\n| Incoming QC | Grade, batch cert, ST RK compliance | Visual & certificate check | 100% certified batches |\n| Operational QC | Axes, elevations, verticality, concrete cover | Total station, level, 2m straightedge | Within SP RK 5.03-107-2013 |\n| Laboratory QC | Concrete strength (7/28d), compaction | Accredited KZ lab | ≥ 100% design strength / K ≥ 0.95 |\n| Acceptance | Complete executive dossier | Client, Tech & Author Supervision | Signed AOSR / APPOK / AVR |`
+    );
+  }
+
+  if (effectivePages >= 3 || req.detailLevel === "detailed") {
+    sections.push(
+      `## 4. HSE, Schedule Tracking & Blocker Governance\n\nAll field operations require approved WEP documentation, mandatory safety inductions, certified PPE, and fall protection above 1.3 m. Any stoppage blocker (lab hold, supply delay, supervision notice) must be logged within 24 hours with root cause and recovery plan.`
+    );
+  }
+
+  if (effectivePages >= 5) {
+    sections.push(
+      `## 5. Risk Register & Mitigation Plan\n\n| # | Risk | Likelihood | Mitigation Actions |\n|---|---|---|---|\n| 1 | Delayed concrete lab report | Medium | Cast parallel 3/7/28-day cubes with backup accredited lab |\n| 2 | Certified material delivery slippage | Medium | Maintain 14-day lookahead procurement schedule |\n| 3 | Verticality / geometry drift | Low | Independent geodetic verification every floor |`
+    );
+  }
+
+  sections.push(
+    `## Approval & Signatures\n\n- **Client Representative:** _______________________ / Full Name / Date: ${today}\n- **Technical Supervision:** _______________________ / Full Name / Date: ${today}\n- **Prepared by (PTO Engineer):** _______________________ / Full Name / Date: ${today}`
+  );
+
+  const content = sections.join("\n\n");
+  const stats = computeDocStats(content);
+  return {
+    mode: "mock",
+    model: "KZ AI Document Studio (Mock Mode)",
+    title: `${title} — ${objTitle}`,
+    reply: `Generated "${title}" tailored to your prompt (~${stats.estimatedPages} pp. A4, ${stats.wordCount} words). You can send follow-up instructions to expand, shorten, or add custom tables.`,
+    content,
+    ...stats,
+  };
+}
+
 export async function POST(request: NextRequest) {
   try {
     const body = (await request.json()) as Partial<AiStudioRequest>;
@@ -334,12 +465,13 @@ export async function POST(request: NextRequest) {
     if (!apiKey) {
       await new Promise((resolve) => setTimeout(resolve, 650));
       return NextResponse.json(
-        buildSmartMockStudioDocument({
+        buildLocalizedMockStudioDocument({
           prompt,
           docCategory,
           targetPages,
           detailLevel,
           style,
+          language,
           projectName,
           currentContent,
         })
@@ -405,12 +537,13 @@ ${langRule}
 
     if (!llmRes.ok) {
       return NextResponse.json(
-        buildSmartMockStudioDocument({
+        buildLocalizedMockStudioDocument({
           prompt,
           docCategory,
           targetPages,
           detailLevel,
           style,
+          language,
           projectName,
           currentContent,
         })
@@ -423,12 +556,13 @@ ${langRule}
     const raw = completion.choices?.[0]?.message?.content;
     if (!raw) {
       return NextResponse.json(
-        buildSmartMockStudioDocument({
+        buildLocalizedMockStudioDocument({
           prompt,
           docCategory,
           targetPages,
           detailLevel,
           style,
+          language,
           projectName,
           currentContent,
         })

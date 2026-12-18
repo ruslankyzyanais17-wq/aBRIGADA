@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   Bot,
   Check,
@@ -19,6 +19,7 @@ import {
   ConstructionDocument,
   EditableAiDocField,
 } from "@/types/document";
+import { NEW_MODULES_I18N } from "@/lib/i18n/newModulesTranslations";
 
 interface ChatEntry {
   id: string;
@@ -36,38 +37,15 @@ interface DocumentAiSidebarProps {
   onClose?: () => void;
 }
 
-const FIELD_OPTIONS: Array<{ key: EditableAiDocField; label: string }> = [
-  { key: "workDescription", label: "Описание работ" },
-  { key: "materials", label: "Материалы / СТ РК" },
-  { key: "normativeCompliance", label: "Нормы РК" },
-  { key: "nextWorkPermission", label: "Разрешение" },
-  { key: "attachments", label: "Приложения" },
+const FIELD_KEYS: EditableAiDocField[] = [
+  "workDescription",
+  "materials",
+  "normativeCompliance",
+  "nextWorkPermission",
+  "attachments",
 ];
 
-const QUICK_COMMANDS: Array<{ label: string; prompt: string }> = [
-  {
-    label: "Заполнить выбранные поля",
-    prompt: "Сгенерируй заново и заполни выбранные поля строго по нормам РК",
-  },
-  {
-    label: "Добавить сейсмику РК",
-    prompt:
-      "Добавь антисейсмические требования и ссылки на СН РК 2.03-30-2017",
-  },
-  {
-    label: "Сделать подробнее",
-    prompt:
-      "Сделай формулировки подробнее с допусками, лабораторным контролем и расчетами",
-  },
-  {
-    label: "Сократить без воды",
-    prompt: "Сократи текст, оставь только четкие технические факты без воды",
-  },
-  {
-    label: "Проверить ошибки ПТО",
-    prompt: "Проверь документ на ошибки и незаполненные обязательные поля ПТО",
-  },
-];
+const DETAIL_KEYS: AiDetailLevel[] = ["concise", "standard", "detailed"];
 
 export function DocumentAiSidebar({
   doc,
@@ -75,6 +53,8 @@ export function DocumentAiSidebar({
   onApplyFields,
   onClose,
 }: DocumentAiSidebarProps) {
+  const tr = NEW_MODULES_I18N[language].aiSidebar;
+
   const [selectedFields, setSelectedFields] = useState<EditableAiDocField[]>([
     "workDescription",
     "materials",
@@ -93,9 +73,16 @@ export function DocumentAiSidebar({
     {
       id: "welcome",
       role: "assistant",
-      text: "Привет! Я встроенный AI-ассистент ПТО. Отметьте выше нужные поля и напишите, что нужно заполнить или исправить (например: «Замени бетон на В35, укажи оси А–Г и добавь сейсмику РК»).",
+      text: tr.welcome,
     },
   ]);
+
+  // Keep welcome message synchronized with selected language
+  useEffect(() => {
+    setMessages((prev) =>
+      prev.map((m) => (m.id === "welcome" ? { ...m, text: tr.welcome } : m))
+    );
+  }, [tr.welcome]);
 
   const toggleField = (field: EditableAiDocField) => {
     setSelectedFields((prev) =>
@@ -171,7 +158,7 @@ export function DocumentAiSidebar({
       };
 
       if (!response.ok) {
-        throw new Error(data.error || "Ошибка AI-ассистента");
+        throw new Error(data.error || tr.errorFallback);
       }
 
       const hasUpdates = Object.keys(data.updatedFields || {}).length > 0;
@@ -198,10 +185,7 @@ export function DocumentAiSidebar({
         {
           id: `err-${Date.now()}`,
           role: "assistant",
-          text:
-            err instanceof Error
-              ? err.message
-              : "Не удалось выполнить запрос к AI-ассистенту.",
+          text: err instanceof Error ? err.message : tr.errorFallback,
         },
       ]);
     } finally {
@@ -218,11 +202,9 @@ export function DocumentAiSidebar({
             <Bot className="w-4 h-4 text-sky-300" />
           </div>
           <div className="min-w-0">
-            <h3 className="text-xs font-bold truncate">
-              AI-Ассистент документа
-            </h3>
+            <h3 className="text-xs font-bold truncate">{tr.title}</h3>
             <p className="text-[10.5px] text-navy-200 truncate">
-              Гибкая настройка и правка полей на лету
+              {tr.subtitle}
             </p>
           </div>
         </div>
@@ -232,18 +214,18 @@ export function DocumentAiSidebar({
             <button
               type="button"
               onClick={handleUndo}
-              title="Отменить последнюю AI-правку"
+              title={tr.undoTitle}
               className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-white/15 hover:bg-white/25 text-[10.5px] font-semibold text-sky-200 transition-colors"
             >
               <Undo2 className="w-3 h-3" />
-              <span>Отмена</span>
+              <span>{tr.undo}</span>
             </button>
           )}
           {onClose && (
             <button
               type="button"
               onClick={onClose}
-              aria-label="Скрыть панель AI"
+              aria-label={tr.closeAria}
               className="p-1 rounded-md text-navy-200 hover:text-white hover:bg-white/10"
             >
               <X className="w-4 h-4" />
@@ -257,7 +239,7 @@ export function DocumentAiSidebar({
         <div className="flex items-center justify-between">
           <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-navy-950">
             <SlidersHorizontal className="w-3.5 h-3.5 text-navy-700" />
-            Какие поля редактирует AI:
+            {tr.fieldsTitle}
           </span>
           <label className="inline-flex items-center gap-1.5 text-[11px] font-medium text-graphite-700 cursor-pointer">
             <input
@@ -266,18 +248,18 @@ export function DocumentAiSidebar({
               onChange={(e) => setAutoApply(e.target.checked)}
               className="rounded border-graphite-300 text-navy-900 focus:ring-navy-800"
             />
-            <span>Автоприменение</span>
+            <span>{tr.autoApply}</span>
           </label>
         </div>
 
         <div className="flex flex-wrap gap-1.5">
-          {FIELD_OPTIONS.map((opt) => {
-            const active = selectedFields.includes(opt.key);
+          {FIELD_KEYS.map((key) => {
+            const active = selectedFields.includes(key);
             return (
               <button
-                key={opt.key}
+                key={key}
                 type="button"
-                onClick={() => toggleField(opt.key)}
+                onClick={() => toggleField(key)}
                 className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium border transition-colors ${
                   active
                     ? "bg-navy-900 text-white border-navy-900"
@@ -285,7 +267,7 @@ export function DocumentAiSidebar({
                 }`}
               >
                 {active && <Check className="w-3 h-3 text-sky-300" />}
-                <span>{opt.label}</span>
+                <span>{tr.fields[key]}</span>
               </button>
             );
           })}
@@ -294,26 +276,20 @@ export function DocumentAiSidebar({
         {/* Detail Level Switcher */}
         <div className="flex items-center gap-1.5">
           <span className="text-[11px] text-graphite-500 font-medium">
-            Объем:
+            {tr.detailLabel}
           </span>
-          {(
-            [
-              { id: "concise", label: "Кратко" },
-              { id: "standard", label: "Стандарт ПТО" },
-              { id: "detailed", label: "Подробно" },
-            ] as const
-          ).map((lvl) => (
+          {DETAIL_KEYS.map((lvl) => (
             <button
-              key={lvl.id}
+              key={lvl}
               type="button"
-              onClick={() => setDetailLevel(lvl.id)}
+              onClick={() => setDetailLevel(lvl)}
               className={`px-2 py-0.5 rounded text-[11px] font-semibold transition-colors ${
-                detailLevel === lvl.id
+                detailLevel === lvl
                   ? "bg-navy-100 text-navy-950 border border-navy-300"
                   : "text-graphite-600 hover:bg-graphite-100"
               }`}
             >
-              {lvl.label}
+              {tr.details[lvl]}
             </button>
           ))}
         </div>
@@ -348,7 +324,7 @@ export function DocumentAiSidebar({
                   {msg.applied ? (
                     <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700">
                       <CheckCircle2 className="w-3.5 h-3.5" />
-                      Применено в бланк A4
+                      {tr.appliedBadge}
                     </span>
                   ) : (
                     <button
@@ -359,7 +335,7 @@ export function DocumentAiSidebar({
                       className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-navy-900 text-white text-[11px] font-semibold hover:bg-navy-800"
                     >
                       <Sparkles className="w-3 h-3 text-sky-300" />
-                      Применить в документ
+                      {tr.applyBtn}
                     </button>
                   )}
                 </div>
@@ -371,7 +347,7 @@ export function DocumentAiSidebar({
         {loading && (
           <div className="flex items-center gap-2 text-xs text-graphite-500 px-2">
             <Loader2 className="w-3.5 h-3.5 animate-spin text-navy-800" />
-            <span>AI корректирует выбранные поля...</span>
+            <span>{tr.thinking}</span>
           </div>
         )}
       </div>
@@ -379,7 +355,7 @@ export function DocumentAiSidebar({
       {/* Quick Prompts + Input */}
       <div className="p-3 border-t border-graphite-200 bg-graphite-50/70 space-y-2">
         <div className="flex flex-wrap gap-1">
-          {QUICK_COMMANDS.map((cmd) => (
+          {tr.quickCommands.map((cmd) => (
             <button
               key={cmd.label}
               type="button"
@@ -409,13 +385,13 @@ export function DocumentAiSidebar({
                 handleSend();
               }
             }}
-            placeholder="Напишите правку: «Замени бетон на В35, укажи оси А–Г...»"
+            placeholder={tr.placeholder}
             className="flex-1 px-3 py-2 text-xs rounded-lg border border-graphite-300 bg-white focus:outline-none focus:ring-2 focus:ring-navy-800/20 focus:border-navy-800 resize-none"
           />
           <button
             type="submit"
             disabled={loading || !promptInput.trim()}
-            aria-label="Отправить запрос AI"
+            aria-label={tr.sendAria}
             className="p-2.5 rounded-lg bg-navy-900 text-white hover:bg-navy-800 disabled:opacity-50 transition-colors shrink-0"
           >
             <Send className="w-4 h-4" />

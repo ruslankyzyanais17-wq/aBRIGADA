@@ -50,6 +50,7 @@ import {
   getLocalizedTemplates,
 } from "@/lib/i18n/translations";
 import { PROFILE_TRANSLATIONS } from "@/lib/i18n/profileTranslations";
+import { NEW_MODULES_I18N } from "@/lib/i18n/newModulesTranslations";
 import { getLocalizedDocDisplay } from "@/lib/i18n/demoLocalization";
 import { ParticipantCard } from "./ParticipantCard";
 import { A4DocumentPreview } from "./A4DocumentPreview";
@@ -629,10 +630,10 @@ export function DocumentConstructor({
                 ? "border-navy-800 bg-navy-900 text-white shadow-sm"
                 : "border-navy-200 bg-navy-50 text-navy-900 hover:bg-navy-100"
             }`}
-            title="Показать или скрыть правую панель AI-ассистента"
+            title={NEW_MODULES_I18N[language].aiSidebar.toggleTitle}
           >
             <Bot className="w-4 h-4 text-sky-300" />
-            <span>AI-Ассистент</span>
+            <span>{NEW_MODULES_I18N[language].aiSidebar.toggleBtn}</span>
           </button>
 
           <button

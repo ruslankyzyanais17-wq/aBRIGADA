@@ -18,6 +18,8 @@ import {
   TrackerColumnId,
 } from "@/types/document";
 import { CONSTRUCTION_STAGES, TRACKER_COLUMNS } from "@/data/trackerDefaults";
+import { useLanguage } from "@/lib/i18n/LanguageContext";
+import { NEW_MODULES_I18N } from "@/lib/i18n/newModulesTranslations";
 
 interface TaskModalProps {
   mode: "create" | "edit";
@@ -38,6 +40,10 @@ export function TaskModal({
   onSave,
   onDelete,
 }: TaskModalProps) {
+  const { language } = useLanguage();
+  const tr = NEW_MODULES_I18N[language].tracker;
+  const m = tr.modal;
+
   const [title, setTitle] = useState(initialTask.title ?? "");
   const [description, setDescription] = useState(initialTask.description ?? "");
   const [stage, setStage] = useState<ConstructionStageId>(
@@ -88,7 +94,11 @@ export function TaskModal({
     if (!text) return;
     const next = [
       ...checklist,
-      { id: `chk-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`, text, done: false },
+      {
+        id: `chk-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+        text,
+        done: false,
+      },
     ];
     setChecklist(next);
     setNewCheckText("");
@@ -152,12 +162,11 @@ export function TaskModal({
         <div className="px-5 py-4 border-b border-graphite-200 bg-graphite-50/70 flex items-center justify-between gap-3">
           <div>
             <h3 className="text-sm font-bold text-navy-950">
-              {mode === "create"
-                ? "Новая задача строительства"
-                : "Редактирование карточки этапа"}
+              {mode === "create" ? m.createTitle : m.editTitle}
             </h3>
             <p className="text-xs text-graphite-500 mt-0.5 truncate">
-              Объект: {initialTask.projectName || projectName}
+              {m.objectPrefix}
+              {initialTask.projectName || projectName}
             </p>
           </div>
           <button
@@ -176,7 +185,7 @@ export function TaskModal({
         >
           <div>
             <label className="block text-xs font-semibold text-graphite-700 mb-1">
-              Наименование работы / задачи *
+              {m.taskTitleLabel}
             </label>
             <input
               type="text"
@@ -184,7 +193,7 @@ export function TaskModal({
               autoFocus
               value={title}
               onChange={(e) => setTitle(e.target.value)}
-              placeholder="Например: Бетонирование пилонов 4-го этажа в осях А–Г"
+              placeholder={m.taskTitlePlaceholder}
               className="w-full px-3.5 py-2 text-sm rounded-lg border border-graphite-300 focus:outline-none focus:ring-2 focus:ring-navy-800/20 focus:border-navy-800"
             />
           </div>
@@ -192,7 +201,7 @@ export function TaskModal({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
             <div>
               <label className="block text-xs font-semibold text-graphite-700 mb-1">
-                Стадия строительства
+                {m.stageLabel}
               </label>
               <select
                 value={stage}
@@ -203,7 +212,7 @@ export function TaskModal({
               >
                 {CONSTRUCTION_STAGES.map((st) => (
                   <option key={st.id} value={st.id}>
-                    {st.label}
+                    {tr.stages[st.id].label}
                   </option>
                 ))}
               </select>
@@ -211,7 +220,7 @@ export function TaskModal({
 
             <div>
               <label className="block text-xs font-semibold text-graphite-700 mb-1">
-                Колонка статуса (Trello)
+                {m.columnLabel}
               </label>
               <select
                 value={status}
@@ -222,7 +231,7 @@ export function TaskModal({
               >
                 {TRACKER_COLUMNS.map((col) => (
                   <option key={col.id} value={col.id}>
-                    {col.title}
+                    {tr.columns[col.id].title}
                   </option>
                 ))}
               </select>
@@ -232,9 +241,7 @@ export function TaskModal({
           {/* Progress Slider */}
           <div className="rounded-xl bg-navy-50/70 border border-navy-200/80 p-3.5 space-y-2">
             <div className="flex items-center justify-between text-xs">
-              <span className="font-bold text-navy-950">
-                Прогресс выполнения работы
-              </span>
+              <span className="font-bold text-navy-950">{m.progressLabel}</span>
               <span className="font-mono font-bold text-navy-900 bg-white px-2 py-0.5 rounded border border-navy-200">
                 {progress}%
               </span>
@@ -265,15 +272,17 @@ export function TaskModal({
                 }`}
               />
               <span>
-                Причина остановки / блокер{" "}
-                {status === "blocked" ? "(обязательно для анализа простоя)" : "(если есть)"}
+                {m.blockerLabel}{" "}
+                {status === "blocked"
+                  ? m.blockerRequiredHint
+                  : m.blockerOptionalHint}
               </span>
             </label>
             <textarea
               rows={2}
               value={blockerReason}
               onChange={(e) => setBlockerReason(e.target.value)}
-              placeholder="Например: Ожидание протокола лаборатории / задержка поставки арматуры / замечание технадзора..."
+              placeholder={m.blockerPlaceholder}
               className="w-full px-3 py-1.5 text-xs rounded-lg border border-graphite-300 bg-white focus:outline-none focus:ring-2 focus:ring-navy-800/20"
             />
           </div>
@@ -281,36 +290,36 @@ export function TaskModal({
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
               <label className="block text-xs font-semibold text-graphite-700 mb-1">
-                Приоритет
+                {m.priorityLabel}
               </label>
               <select
                 value={priority}
                 onChange={(e) => setPriority(e.target.value as TaskPriority)}
                 className="w-full px-3 py-2 text-xs rounded-lg border border-graphite-300 bg-white"
               >
-                <option value="low">Низкий</option>
-                <option value="medium">Средний</option>
-                <option value="high">Высокий</option>
-                <option value="critical">Критический</option>
+                <option value="low">{tr.priorities.low}</option>
+                <option value="medium">{tr.priorities.medium}</option>
+                <option value="high">{tr.priorities.high}</option>
+                <option value="critical">{tr.priorities.critical}</option>
               </select>
             </div>
 
             <div>
               <label className="block text-xs font-semibold text-graphite-700 mb-1">
-                Ответственный / Подрядчик
+                {m.assigneeLabel}
               </label>
               <input
                 type="text"
                 value={assignee}
                 onChange={(e) => setAssignee(e.target.value)}
-                placeholder="Прораб / ТОО..."
+                placeholder={m.assigneePlaceholder}
                 className="w-full px-3 py-2 text-xs rounded-lg border border-graphite-300"
               />
             </div>
 
             <div>
               <label className="block text-xs font-semibold text-graphite-700 mb-1">
-                Плановый срок
+                {m.dueDateLabel}
               </label>
               <input
                 type="date"
@@ -324,7 +333,7 @@ export function TaskModal({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-semibold text-graphite-700 mb-1">
-                Связанный исполнительный акт
+                {m.linkedActLabel}
               </label>
               <select
                 value={linkedTemplateId}
@@ -335,23 +344,23 @@ export function TaskModal({
                 }
                 className="w-full px-3 py-2 text-xs rounded-lg border border-graphite-300 bg-white"
               >
-                <option value="">Без привязки</option>
-                <option value="aosr">АОСР — Скрытые работы</option>
-                <option value="avr">АВР — Выполненные работы</option>
-                <option value="structures">АППОК — Ответственные конструкции</option>
-                <option value="geodesy">Акт ГРО — Геодезия</option>
+                <option value="">{m.noLink}</option>
+                <option value="aosr">{m.actOptions.aosr}</option>
+                <option value="avr">{m.actOptions.avr}</option>
+                <option value="structures">{m.actOptions.structures}</option>
+                <option value="geodesy">{m.actOptions.geodesy}</option>
               </select>
             </div>
 
             <div>
               <label className="block text-xs font-semibold text-graphite-700 mb-1">
-                Краткое описание
+                {m.descriptionLabel}
               </label>
               <input
                 type="text"
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
-                placeholder="Оси, отметки, объем СМР..."
+                placeholder={m.descriptionPlaceholder}
                 className="w-full px-3 py-2 text-xs rounded-lg border border-graphite-300"
               />
             </div>
@@ -361,7 +370,7 @@ export function TaskModal({
           <div className="space-y-2 pt-1 border-t border-graphite-200">
             <label className="flex items-center gap-1.5 text-xs font-bold text-navy-950">
               <CheckSquare className="w-3.5 h-3.5 text-navy-700" />
-              <span>Чеклист этапов работы (автоматически пересчитывает %)</span>
+              <span>{m.checklistLabel}</span>
             </label>
 
             <div className="space-y-1.5">
@@ -409,7 +418,7 @@ export function TaskModal({
                     handleAddChecklistItem();
                   }
                 }}
-                placeholder="Добавить подзадачу в чеклист..."
+                placeholder={m.checklistPlaceholder}
                 className="flex-1 px-3 py-1.5 text-xs rounded-lg border border-graphite-300"
               />
               <button
@@ -418,7 +427,7 @@ export function TaskModal({
                 className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-navy-50 text-navy-900 border border-navy-200 text-xs font-semibold hover:bg-navy-100"
               >
                 <Plus className="w-3.5 h-3.5" />
-                <span>Добавить</span>
+                <span>{m.addBtn}</span>
               </button>
             </div>
           </div>
@@ -433,7 +442,7 @@ export function TaskModal({
                 className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold text-red-600 hover:bg-red-50 transition-colors"
               >
                 <Trash2 className="w-3.5 h-3.5" />
-                <span>Удалить задачу</span>
+                <span>{m.deleteBtn}</span>
               </button>
             )}
           </div>
@@ -444,7 +453,7 @@ export function TaskModal({
               onClick={onClose}
               className="px-3.5 py-2 rounded-lg border border-graphite-300 bg-white text-xs font-semibold text-graphite-700 hover:bg-graphite-50"
             >
-              Отмена
+              {m.cancelBtn}
             </button>
             <button
               type="submit"
@@ -452,7 +461,7 @@ export function TaskModal({
               className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-navy-900 text-white text-xs font-semibold hover:bg-navy-800 shadow-sm"
             >
               <Save className="w-3.5 h-3.5" />
-              <span>Сохранить</span>
+              <span>{m.saveBtn}</span>
             </button>
           </div>
         </div>
