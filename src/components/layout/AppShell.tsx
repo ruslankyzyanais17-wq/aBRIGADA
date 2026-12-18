@@ -16,6 +16,7 @@ import {
   LogIn,
   Menu,
   ShieldCheck,
+  Sparkles,
   UserCircle2,
   X,
 } from "lucide-react";
@@ -94,6 +95,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       label: aiStudioLabel,
       icon: Bot,
       matchPrefix: "/ai-studio",
+    },
+    {
+      href: "/chatgpt",
+      label: "ChatGPT",
+      icon: Sparkles,
+      matchPrefix: "/chatgpt",
     },
     {
       href: "/profile",

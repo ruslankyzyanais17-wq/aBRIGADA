@@ -40,6 +40,7 @@ import {
 import { getDocumentById, getFolders, saveDocument } from "@/lib/storage";
 import { createEmptyDocument, STATUS_META } from "@/lib/utils";
 import { exportA4ElementToPdf } from "@/lib/pdfExport";
+import { getOpenAiHeaders } from "@/lib/openaiClient";
 import { useAuth } from "@/lib/auth/AuthContext";
 import { useLanguage } from "@/lib/i18n/LanguageContext";
 import {
@@ -409,7 +410,7 @@ export function DocumentConstructor({
     if (user) {
       const res = await fetch("/api/documents", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", ...getOpenAiHeaders() },
         body: JSON.stringify(doc),
       });
       if (res.ok) {
@@ -438,7 +439,7 @@ export function DocumentConstructor({
     try {
       const response = await fetch("/api/generate-doc", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", ...getOpenAiHeaders() },
         body: JSON.stringify({
           docType: doc.templateId,
           workName: effectiveWorkName,

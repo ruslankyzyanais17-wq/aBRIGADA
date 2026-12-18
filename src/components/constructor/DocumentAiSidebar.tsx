@@ -20,6 +20,7 @@ import {
   EditableAiDocField,
 } from "@/types/document";
 import { NEW_MODULES_I18N } from "@/lib/i18n/newModulesTranslations";
+import { getOpenAiHeaders } from "@/lib/openaiClient";
 import {
   VoiceMicButton,
   VoiceSpeakerToggle,
@@ -142,7 +143,7 @@ export function DocumentAiSidebar({
     try {
       const response = await fetch("/api/ai-assist", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", ...getOpenAiHeaders() },
         body: JSON.stringify({
           docType: doc.templateId,
           language,

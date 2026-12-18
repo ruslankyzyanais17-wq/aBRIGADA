@@ -17,6 +17,10 @@ import {
   subscribeWhisperState,
   transcribeWithLocalWhisper,
 } from "@/lib/localWhisper";
+import {
+  getOpenAiHeaders,
+  subscribeOpenAiConfig,
+} from "@/lib/openaiClient";
 
 interface SpeechRecognitionAlternativeLike {
   transcript: string;
@@ -323,20 +327,29 @@ export function useVoiceAssistant({
 
   useEffect(() => {
     let active = true;
-    fetch("/api/transcribe")
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data: { available?: boolean; label?: string } | null) => {
-        if (active && data?.available) {
-          serverCloudSttRef.current = true;
-          setUsingCloudStt(true);
-          if (data.label) setEngineLabel(data.label);
-        }
-      })
-      .catch(() => {
-        // Optional probe
-      });
+    const probeCloudStt = () => {
+      fetch("/api/transcribe", { headers: getOpenAiHeaders() })
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data: { available?: boolean; label?: string } | null) => {
+          if (!active) return;
+          if (data?.available) {
+            serverCloudSttRef.current = true;
+            setUsingCloudStt(true);
+            if (data.label) setEngineLabel(data.label);
+          } else {
+            serverCloudSttRef.current = false;
+            setUsingCloudStt(false);
+          }
+        })
+        .catch(() => {
+          // Optional probe
+        });
+    };
+    probeCloudStt();
+    const unsub = subscribeOpenAiConfig(probeCloudStt);
     return () => {
       active = false;
+      unsub();
     };
   }, []);
 
@@ -495,6 +508,7 @@ export function useVoiceAssistant({
 
             const res = await fetch("/api/transcribe", {
               method: "POST",
+              headers: getOpenAiHeaders(),
               body: fd,
             });
             const data = (await res.json()) as {

@@ -31,6 +31,7 @@ import { useLanguage } from "@/lib/i18n/LanguageContext";
 import { useAuth } from "@/lib/auth/AuthContext";
 import { NEW_MODULES_I18N } from "@/lib/i18n/newModulesTranslations";
 import { exportA4ElementToPdf } from "@/lib/pdfExport";
+import { getOpenAiHeaders } from "@/lib/openaiClient";
 import {
   PaginatedA4Document,
   StudioSignatoryRow,
@@ -423,7 +424,7 @@ export function AiDocumentStudio() {
     try {
       const res = await fetch("/api/ai-studio", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", ...getOpenAiHeaders() },
         body: JSON.stringify({
           prompt: promptText,
           docCategory: activeCategory,

@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { resolveOpenAiConfig } from "@/lib/openaiServer";
 import {
   AiDetailLevel,
   AiStudioCategory,
@@ -512,7 +513,7 @@ export async function POST(request: NextRequest) {
     const projectName = (body.projectName ?? "").trim();
     const currentContent = (body.currentContent ?? "").trim();
 
-    const apiKey = process.env.OPENAI_API_KEY?.trim();
+    const { apiKey, baseUrl, model } = resolveOpenAiConfig(request);
 
     if (!apiKey) {
       await new Promise((resolve) => setTimeout(resolve, 650));
@@ -530,10 +531,6 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const baseUrl = (
-      process.env.OPENAI_BASE_URL?.trim() || "https://api.openai.com/v1"
-    ).replace(/\/$/, "");
-    const model = process.env.OPENAI_MODEL?.trim() || "gpt-4o-mini";
     const effectivePages = extractRequestedPagesFromPrompt(prompt, targetPages);
     const minTargetWords = effectivePages * WORDS_PER_A4_PAGE;
     const meta = CATEGORY_META[docCategory] ?? CATEGORY_META.custom;

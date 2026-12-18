@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { resolveOpenAiConfig } from "@/lib/openaiServer";
 import { generateMockDocumentContent } from "@/data/mockAiResponses";
 import { generateLocalizedMockDocumentContent } from "@/data/localizedMockAi";
 import { getLocalizedTemplate } from "@/lib/i18n/translations";
@@ -376,7 +377,7 @@ export async function POST(request: NextRequest) {
       attachments: body.currentDoc?.attachments ?? "",
     };
 
-    const apiKey = process.env.OPENAI_API_KEY?.trim();
+    const { apiKey, baseUrl, model } = resolveOpenAiConfig(request);
 
     if (!apiKey) {
       await new Promise((resolve) => setTimeout(resolve, 480));
@@ -392,10 +393,6 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const baseUrl = (
-      process.env.OPENAI_BASE_URL?.trim() || "https://api.openai.com/v1"
-    ).replace(/\/$/, "");
-    const model = process.env.OPENAI_MODEL?.trim() || "gpt-4o-mini";
     const templateMeta = getLocalizedTemplate(docType, language);
 
     const detailDirective =

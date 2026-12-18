@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { resolveOpenAiConfig } from "@/lib/openaiServer";
 
 const LANG_MAP: Record<string, string> = {
   ru: "ru",
@@ -14,7 +15,7 @@ const CONSTRUCTION_DOMAIN_PROMPT: Record<string, string> = {
 
 type CloudProvider = "groq" | "deepgram" | "openai" | null;
 
-function detectCloudProvider(): {
+function detectCloudProvider(request?: NextRequest): {
   provider: CloudProvider;
   label: string;
 } {
@@ -24,14 +25,15 @@ function detectCloudProvider(): {
   if (process.env.DEEPGRAM_API_KEY?.trim()) {
     return { provider: "deepgram", label: "Deepgram Nova-2" };
   }
-  if (process.env.OPENAI_API_KEY?.trim()) {
-    return { provider: "openai", label: "OpenAI Whisper" };
+  const openai = resolveOpenAiConfig(request);
+  if (openai.apiKey) {
+    return { provider: "openai", label: "OpenAI Whisper (ChatGPT)" };
   }
   return { provider: null, label: "Local Whisper AI" };
 }
 
-export async function GET() {
-  const { provider, label } = detectCloudProvider();
+export async function GET(request: NextRequest) {
+  const { provider, label } = detectCloudProvider(request);
   return NextResponse.json({
     available: provider !== null,
     provider: provider || "local_whisper",
@@ -40,7 +42,7 @@ export async function GET() {
 }
 
 export async function POST(request: NextRequest) {
-  const { provider, label } = detectCloudProvider();
+  const { provider, label } = detectCloudProvider(request);
   if (!provider) {
     return NextResponse.json(
       {
@@ -152,10 +154,9 @@ export async function POST(request: NextRequest) {
     }
 
     // 3. OpenAI Whisper / GPT-4o Transcribe
-    const apiKey = process.env.OPENAI_API_KEY!.trim();
-    const baseUrl = (
-      process.env.OPENAI_BASE_URL || "https://api.openai.com/v1"
-    ).replace(/\/+$/, "");
+    const openai = resolveOpenAiConfig(request);
+    const apiKey = openai.apiKey!;
+    const baseUrl = openai.baseUrl;
     const sttModel = process.env.OPENAI_STT_MODEL?.trim() || "whisper-1";
 
     const upstreamForm = new FormData();
