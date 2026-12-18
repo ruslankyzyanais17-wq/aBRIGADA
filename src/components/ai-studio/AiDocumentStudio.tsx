@@ -45,7 +45,7 @@ const CATEGORY_KEYS: AiStudioCategory[] = [
   "custom",
 ];
 
-const PAGE_PRESETS = [1, 2, 3, 5, 8];
+const PAGE_PRESETS = [1, 2, 3, 4, 5, 8];
 
 function renderSimpleMarkdown(content: string): React.ReactNode {
   const lines = content.split("\n");
