@@ -24,6 +24,7 @@ import {
 import { useLanguage } from "@/lib/i18n/LanguageContext";
 import { NEW_MODULES_I18N } from "@/lib/i18n/newModulesTranslations";
 import { exportA4ElementToPdf } from "@/lib/pdfExport";
+import { PaginatedA4Document } from "./PaginatedA4Document";
 
 interface StudioMessage {
   id: string;
@@ -47,137 +48,6 @@ const CATEGORY_KEYS: AiStudioCategory[] = [
 
 const PAGE_PRESETS = [1, 2, 3, 4, 5, 8];
 
-function renderSimpleMarkdown(content: string): React.ReactNode {
-  const lines = content.split("\n");
-  const elements: React.ReactNode[] = [];
-  let i = 0;
-
-  while (i < lines.length) {
-    const line = lines[i];
-
-    if (
-      line.trim().startsWith("|") &&
-      i + 1 < lines.length &&
-      lines[i + 1].includes("---")
-    ) {
-      const headerCells = line
-        .split("|")
-        .map((c) => c.trim())
-        .filter(Boolean);
-      const bodyRows: string[][] = [];
-      i += 2;
-      while (i < lines.length && lines[i].trim().startsWith("|")) {
-        bodyRows.push(
-          lines[i]
-            .split("|")
-            .map((c) => c.trim())
-            .filter(Boolean)
-        );
-        i += 1;
-      }
-
-      elements.push(
-        <div key={`tbl-${i}`} className="my-3 overflow-x-auto">
-          <table className="w-full border-collapse border border-black/40 text-[9pt]">
-            <thead>
-              <tr className="bg-slate-100">
-                {headerCells.map((cell, idx) => (
-                  <th
-                    key={idx}
-                    className="border border-black/40 px-2 py-1.5 text-left font-bold"
-                  >
-                    {cell}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {bodyRows.map((row, rIdx) => (
-                <tr key={rIdx}>
-                  {row.map((cell, cIdx) => (
-                    <td
-                      key={cIdx}
-                      className="border border-black/40 px-2 py-1.5 align-top"
-                    >
-                      {cell}
-                    </td>
-                  ))}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      );
-      continue;
-    }
-
-    if (line.startsWith("# ")) {
-      elements.push(
-        <h1
-          key={i}
-          className="text-[14pt] font-bold text-center uppercase tracking-wide mb-3 mt-1"
-        >
-          {line.slice(2)}
-        </h1>
-      );
-    } else if (line.startsWith("## ")) {
-      elements.push(
-        <h2
-          key={i}
-          className="text-[11pt] font-bold mt-4 mb-1.5 border-b border-black/25 pb-0.5"
-        >
-          {line.slice(3)}
-        </h2>
-      );
-    } else if (line.trim() === "---") {
-      elements.push(<hr key={i} className="my-3 border-black/30" />);
-    } else if (line.trim().startsWith("- ")) {
-      elements.push(
-        <li key={i} className="ml-5 list-disc text-[10pt] mb-1">
-          {renderInlineBold(line.trim().slice(2))}
-        </li>
-      );
-    } else if (/^\d+\.\s+/.test(line.trim())) {
-      elements.push(
-        <p key={i} className="text-[10pt] pl-2 mb-1">
-          {renderInlineBold(line.trim())}
-        </p>
-      );
-    } else if (line.trim()) {
-      elements.push(
-        <p key={i} className="text-[10pt] mb-2 text-justify">
-          {renderInlineBold(line)}
-        </p>
-      );
-    }
-
-    i += 1;
-  }
-
-  return elements;
-}
-
-function renderInlineBold(text: string): React.ReactNode {
-  const parts = text.split(/(\*\*[^*]+\*\*|\*[^*]+\*)/g);
-  return parts.map((part, idx) => {
-    if (part.startsWith("**") && part.endsWith("**")) {
-      return (
-        <strong key={idx} className="font-bold">
-          {part.slice(2, -2)}
-        </strong>
-      );
-    }
-    if (part.startsWith("*") && part.endsWith("*")) {
-      return (
-        <em key={idx} className="italic">
-          {part.slice(1, -1)}
-        </em>
-      );
-    }
-    return <React.Fragment key={idx}>{part}</React.Fragment>;
-  });
-}
-
 export function AiDocumentStudio() {
   const { language } = useLanguage();
   const tr = NEW_MODULES_I18N[language].studio;
@@ -199,6 +69,8 @@ export function AiDocumentStudio() {
 
   const [docTitle, setDocTitle] = useState(tr.defaultDocTitle);
   const [docContent, setDocContent] = useState("");
+  const [renderedPageCount, setRenderedPageCount] = useState<number>(0);
+  const [previewZoom, setPreviewZoom] = useState<number>(0.78);
   const [messages, setMessages] = useState<StudioMessage[]>([
     {
       id: "init",
@@ -664,10 +536,12 @@ export function AiDocumentStudio() {
               </span>
               <div className="flex items-center gap-2 text-[11px] text-graphite-600">
                 <span className="px-2 py-0.5 rounded bg-navy-50 text-navy-900 font-bold border border-navy-200/70">
-                  ~{metrics.pages} {tr.pageUnitShort} A4
+                  {renderedPageCount > 0 ? renderedPageCount : metrics.pages}{" "}
+                  {tr.pageUnitShort} A4
                 </span>
+                <span>12pt • ГОСТ A4</span>
                 <span>
-                  {metrics.words} {tr.wordsUnit}
+                  • {metrics.words} {tr.wordsUnit}
                 </span>
                 <span>
                   • {metrics.sections} {tr.sectionsUnit}
@@ -725,13 +599,59 @@ export function AiDocumentStudio() {
               />
             </div>
           ) : (
-            <div className="bg-graphite-200/75 rounded-xl border border-graphite-300 p-4 sm:p-6 overflow-auto max-h-[calc(100vh-220px)]">
-              <div
-                ref={previewRef}
-                id="a4-document-preview"
-                className="a4-sheet bg-white text-black font-serif w-full max-w-[210mm] min-h-[297mm] mx-auto px-[16mm] py-[14mm] shadow-a4 border border-graphite-200 leading-[1.45]"
-              >
-                {renderSimpleMarkdown(docContent)}
+            <div className="bg-graphite-200/75 rounded-xl border border-graphite-300 overflow-hidden">
+              <div className="px-4 py-2 bg-navy-950 text-white flex items-center justify-between text-[11px]">
+                <span>
+                  {language === "en"
+                    ? "A4 Format (210 × 297 mm • Times New Roman 12pt • Margins: 20/15/20/25 mm)"
+                    : language === "kz"
+                    ? "A4 форматы (210 × 297 мм • Times New Roman 12pt • МЕМСТ жиектері: 20/15/20/25 мм)"
+                    : "Формат A4 (210 × 297 мм • Times New Roman 12pt • Поля ГОСТ: 20/15/20/25 мм)"}
+                </span>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setPreviewZoom((z) =>
+                        Math.max(0.55, Number((z - 0.1).toFixed(2)))
+                      )
+                    }
+                    className="px-1.5 py-0.5 rounded bg-white/10 hover:bg-white/20 font-mono"
+                  >
+                    −
+                  </button>
+                  <span className="font-mono w-10 text-center">
+                    {Math.round(previewZoom * 100)}%
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setPreviewZoom((z) =>
+                        Math.min(1.0, Number((z + 0.1).toFixed(2)))
+                      )
+                    }
+                    className="px-1.5 py-0.5 rounded bg-white/10 hover:bg-white/20 font-mono"
+                  >
+                    +
+                  </button>
+                </div>
+              </div>
+              <div className="p-4 sm:p-6 overflow-auto max-h-[calc(100vh-240px)]">
+                <div
+                  data-pdf-scale-wrapper="true"
+                  className="mx-auto origin-top transition-transform"
+                  style={{
+                    width: "210mm",
+                    transform: `scale(${previewZoom})`,
+                  }}
+                >
+                  <PaginatedA4Document
+                    content={docContent}
+                    language={language}
+                    containerRef={previewRef}
+                    onPageCountChange={setRenderedPageCount}
+                  />
+                </div>
               </div>
             </div>
           )}
