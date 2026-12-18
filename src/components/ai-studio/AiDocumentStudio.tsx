@@ -4,6 +4,8 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Bot,
   Check,
+  ChevronDown,
+  ChevronUp,
   Copy,
   Download,
   Edit3,
@@ -11,20 +13,33 @@ import {
   FileCode2,
   FileText,
   Loader2,
+  Plus,
   Send,
   Sparkles,
   Trash2,
+  Users,
 } from "lucide-react";
 import {
   AiDetailLevel,
   AiStudioCategory,
   AiStudioResponse,
   AiStudioStyle,
+  AppLanguage,
+  SignatoryRecord,
 } from "@/types/document";
 import { useLanguage } from "@/lib/i18n/LanguageContext";
+import { useAuth } from "@/lib/auth/AuthContext";
 import { NEW_MODULES_I18N } from "@/lib/i18n/newModulesTranslations";
 import { exportA4ElementToPdf } from "@/lib/pdfExport";
-import { PaginatedA4Document } from "./PaginatedA4Document";
+import {
+  PaginatedA4Document,
+  StudioSignatoryRow,
+} from "./PaginatedA4Document";
+import {
+  VoiceMicButton,
+  VoiceSpeakerToggle,
+  speakAiText,
+} from "@/components/ai/VoiceAssistantControls";
 
 interface StudioMessage {
   id: string;
@@ -48,9 +63,191 @@ const CATEGORY_KEYS: AiStudioCategory[] = [
 
 const PAGE_PRESETS = [1, 2, 3, 4, 5, 8];
 
+const SIGNATORY_UI: Record<
+  AppLanguage,
+  {
+    sectionTitle: string;
+    sectionSubtitle: string;
+    addRowBtn: string;
+    resetDefaultsBtn: string;
+    fromDirectoryPlaceholder: string;
+    approvalPlaceholder: string;
+    positionPlaceholder: string;
+    orgPlaceholder: string;
+    fullNamePlaceholder: string;
+    datePlaceholder: string;
+    removeTitle: string;
+    approvalPresets: string[];
+    newRowDefaultLabel: string;
+    newRowDefaultPosition: string;
+  }
+> = {
+  ru: {
+    sectionTitle: "Подписи и руководители проекта",
+    sectionSubtitle: "Автоматически добавляются в конец A4-документа и PDF",
+    addRowBtn: "Добавить строку подписи",
+    resetDefaultsBtn: "Сбросить",
+    fromDirectoryPlaceholder: "Заполнить из справочника...",
+    approvalPlaceholder: "Гриф (УТВЕРЖДАЮ / СОГЛАСОВАНО)",
+    positionPlaceholder: "Должность (напр. Директор / ГИП / Начальник ПТО)",
+    orgPlaceholder: "Организация (ТОО / АО)",
+    fullNamePlaceholder: "ФИО руководителя или специалиста",
+    datePlaceholder: "Дата (напр. 18.12.2026)",
+    removeTitle: "Удалить строку подписи",
+    approvalPresets: ["УТВЕРЖДАЮ", "СОГЛАСОВАНО", "РАЗРАБОТАЛ", "ПРОВЕРИЛ"],
+    newRowDefaultLabel: "СОГЛАСОВАНО",
+    newRowDefaultPosition: "Ответственный представитель проекта",
+  },
+  kz: {
+    sectionTitle: "Қолдар және жоба жетекшілері",
+    sectionSubtitle: "A4 құжаты мен PDF соңына автоматты түрде қосылады",
+    addRowBtn: "Қол қою жолын қосу",
+    resetDefaultsBtn: "Бастапқы",
+    fromDirectoryPlaceholder: "Анықтамалықтан толтыру...",
+    approvalPlaceholder: "Гриф (БЕКІТЕМІН / КЕЛІСІЛДІ)",
+    positionPlaceholder: "Лауазымы (мыс. Директор / ЖБИ / ӨТБ бастығы)",
+    orgPlaceholder: "Ұйым (ЖШС / АҚ)",
+    fullNamePlaceholder: "Жетекшінің немесе маманның А.Ж.Ә.",
+    datePlaceholder: "Күні (мыс. 18.12.2026)",
+    removeTitle: "Қол жолын жою",
+    approvalPresets: ["БЕКІТЕМІН", "КЕЛІСІЛДІ", "ӘЗІРЛЕГЕН", "ТЕКСЕРГЕН"],
+    newRowDefaultLabel: "КЕЛІСІЛДІ",
+    newRowDefaultPosition: "Жобаның жауапты өкілі",
+  },
+  en: {
+    sectionTitle: "Signatures & Project Leaders",
+    sectionSubtitle: "Automatically formatted at the end of A4 sheets & PDF",
+    addRowBtn: "Add Signature Row",
+    resetDefaultsBtn: "Reset",
+    fromDirectoryPlaceholder: "Pick from directory...",
+    approvalPlaceholder: "Label (APPROVED BY / AGREED BY)",
+    positionPlaceholder: "Position (e.g. Project Director / Chief Engineer)",
+    orgPlaceholder: "Organization (LLP / JSC)",
+    fullNamePlaceholder: "Full Name of leader or engineer",
+    datePlaceholder: "Date (e.g. 18.12.2026)",
+    removeTitle: "Remove signature row",
+    approvalPresets: ["APPROVED BY", "AGREED BY", "PREPARED BY", "REVIEWED BY"],
+    newRowDefaultLabel: "AGREED BY",
+    newRowDefaultPosition: "Project Stakeholder / Representative",
+  },
+};
+
+function createDefaultSignatories(lang: AppLanguage): StudioSignatoryRow[] {
+  if (lang === "kz") {
+    return [
+      {
+        id: "sig-customer",
+        approvalLabel: "БЕКІТЕМІН",
+        position: "Директор / Жоба жетекшісі (Тапсырыс беруші)",
+        organization: "«Nomad Development Group» ЖШС",
+        fullName: "",
+        date: "",
+      },
+      {
+        id: "sig-author",
+        approvalLabel: "КЕЛІСІЛДІ",
+        position: "Жобаның бас инженері (Авторлық қадағалау)",
+        organization: "«АстанаПроектСтрой» ЖШС",
+        fullName: "",
+        date: "",
+      },
+      {
+        id: "sig-tech",
+        approvalLabel: "КЕЛІСІЛДІ",
+        position: "Техникалық қадағалау жетекшісі",
+        organization: "«ҚазТехҚадағалау-Сервис» ЖШС",
+        fullName: "",
+        date: "",
+      },
+      {
+        id: "sig-contractor",
+        approvalLabel: "ӘЗІРЛЕГЕН",
+        position: "ӨТБ бастығы / Бас мердігердің бас инженері",
+        organization: "«Бригада-Құрылыс ҚР» ЖШС",
+        fullName: "",
+        date: "",
+      },
+    ];
+  }
+
+  if (lang === "en") {
+    return [
+      {
+        id: "sig-customer",
+        approvalLabel: "APPROVED BY",
+        position: "Project Director (Client)",
+        organization: "Nomad Development Group LLP",
+        fullName: "",
+        date: "",
+      },
+      {
+        id: "sig-author",
+        approvalLabel: "AGREED BY",
+        position: "Chief Project Engineer (Author Supervision)",
+        organization: "AstanaProjectStroy LLP",
+        fullName: "",
+        date: "",
+      },
+      {
+        id: "sig-tech",
+        approvalLabel: "AGREED BY",
+        position: "Technical Supervision Lead",
+        organization: "KazTechSupervision LLP",
+        fullName: "",
+        date: "",
+      },
+      {
+        id: "sig-contractor",
+        approvalLabel: "PREPARED BY",
+        position: "PTO Lead / General Contractor Chief Engineer",
+        organization: "Brigada-Stroy KZ LLP",
+        fullName: "",
+        date: "",
+      },
+    ];
+  }
+
+  return [
+    {
+      id: "sig-customer",
+      approvalLabel: "УТВЕРЖДАЮ",
+      position: "Директор / Руководитель проекта (Заказчик)",
+      organization: "ТОО «Nomad Development Group»",
+      fullName: "",
+      date: "",
+    },
+    {
+      id: "sig-author",
+      approvalLabel: "СОГЛАСОВАНО",
+      position: "Главный инженер проекта (Авторский надзор)",
+      organization: "ТОО «АстанаПроектСтрой»",
+      fullName: "",
+      date: "",
+    },
+    {
+      id: "sig-tech",
+      approvalLabel: "СОГЛАСОВАНО",
+      position: "Руководитель технического надзора",
+      organization: "ТОО «КазТехНадзор-Сервис»",
+      fullName: "",
+      date: "",
+    },
+    {
+      id: "sig-contractor",
+      approvalLabel: "РАЗРАБОТАЛ",
+      position: "Начальник ПТО / Главный инженер генподрядчика",
+      organization: "ТОО «Бригада-Строй РК»",
+      fullName: "",
+      date: "",
+    },
+  ];
+}
+
 export function AiDocumentStudio() {
   const { language } = useLanguage();
+  const { user } = useAuth();
   const tr = NEW_MODULES_I18N[language].studio;
+  const sigTr = SIGNATORY_UI[language];
   const previewRef = useRef<HTMLDivElement>(null);
 
   const [docCategory, setDocCategory] = useState<AiStudioCategory>("ppr");
@@ -67,6 +264,17 @@ export function AiDocumentStudio() {
   const [copied, setCopied] = useState(false);
   const [viewMode, setViewMode] = useState<"preview" | "edit">("preview");
 
+  const [voiceTtsEnabled, setVoiceTtsEnabled] = useState(false);
+  const [voiceError, setVoiceError] = useState<string | null>(null);
+
+  const [signatoriesOpen, setSignatoriesOpen] = useState(true);
+  const [signatories, setSignatories] = useState<StudioSignatoryRow[]>(() =>
+    createDefaultSignatories("ru")
+  );
+  const [savedSignatories, setSavedSignatories] = useState<SignatoryRecord[]>(
+    []
+  );
+
   const [docTitle, setDocTitle] = useState(tr.defaultDocTitle);
   const [docContent, setDocContent] = useState("");
   const [renderedPageCount, setRenderedPageCount] = useState<number>(0);
@@ -78,6 +286,28 @@ export function AiDocumentStudio() {
       text: tr.welcome,
     },
   ]);
+
+  // Load saved signatories directory if authenticated
+  useEffect(() => {
+    if (!user) {
+      setSavedSignatories([]);
+      return;
+    }
+    let active = true;
+    fetch("/api/signatories")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data: { signatories?: SignatoryRecord[] } | null) => {
+        if (active && Array.isArray(data?.signatories)) {
+          setSavedSignatories(data.signatories);
+        }
+      })
+      .catch(() => {
+        // Ignore optional directory fetch error
+      });
+    return () => {
+      active = false;
+    };
+  }, [user]);
 
   // Sync welcome message & default title with active language
   useEffect(() => {
@@ -98,11 +328,15 @@ export function AiDocumentStudio() {
         docContent?: string;
         docCategory?: AiStudioCategory;
         targetPages?: number;
+        signatories?: StudioSignatoryRow[];
       };
       if (parsed.docTitle) setDocTitle(parsed.docTitle);
       if (parsed.docContent) setDocContent(parsed.docContent);
       if (parsed.docCategory) setDocCategory(parsed.docCategory);
       if (parsed.targetPages) setTargetPages(parsed.targetPages);
+      if (Array.isArray(parsed.signatories) && parsed.signatories.length > 0) {
+        setSignatories(parsed.signatories);
+      }
     } catch {
       // Ignore invalid storage
     }
@@ -112,12 +346,45 @@ export function AiDocumentStudio() {
     try {
       window.localStorage.setItem(
         STUDIO_STORAGE_KEY,
-        JSON.stringify({ docTitle, docContent, docCategory, targetPages })
+        JSON.stringify({
+          docTitle,
+          docContent,
+          docCategory,
+          targetPages,
+          signatories,
+        })
       );
     } catch {
       // Ignore quota errors
     }
-  }, [docTitle, docContent, docCategory, targetPages]);
+  }, [docTitle, docContent, docCategory, targetPages, signatories]);
+
+  const updateSignatory = (
+    id: string,
+    patch: Partial<StudioSignatoryRow>
+  ) => {
+    setSignatories((prev) =>
+      prev.map((row) => (row.id === id ? { ...row, ...patch } : row))
+    );
+  };
+
+  const addSignatoryRow = () => {
+    setSignatories((prev) => [
+      ...prev,
+      {
+        id: `sig-${Date.now()}`,
+        approvalLabel: sigTr.newRowDefaultLabel,
+        position: sigTr.newRowDefaultPosition,
+        organization: "",
+        fullName: "",
+        date: "",
+      },
+    ]);
+  };
+
+  const removeSignatoryRow = (id: string) => {
+    setSignatories((prev) => prev.filter((row) => row.id !== id));
+  };
 
   const metrics = useMemo(() => {
     const trimmed = docContent.trim();
@@ -184,6 +451,9 @@ export function AiDocumentStudio() {
           meta: `${data.model} • ~${data.estimatedPages} ${tr.pageUnitShort} A4 • ${data.wordCount} ${tr.wordsUnit}`,
         },
       ]);
+      if (voiceTtsEnabled) {
+        speakAiText(data.reply, language);
+      }
     } catch (err) {
       setMessages((prev) => [
         ...prev,
@@ -427,16 +697,197 @@ export function AiDocumentStudio() {
             </div>
           </div>
 
+          {/* Signatories & Project Leaders Card */}
+          <div className="bg-white rounded-xl border border-graphite-200 shadow-sm overflow-hidden">
+            <button
+              type="button"
+              onClick={() => setSignatoriesOpen((prev) => !prev)}
+              className="w-full px-4 py-3 flex items-center justify-between gap-2 bg-graphite-50/70 hover:bg-graphite-50 transition-colors text-left"
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                <Users className="w-4 h-4 text-navy-800 shrink-0" />
+                <div className="min-w-0">
+                  <div className="text-xs font-bold text-navy-950 flex items-center gap-1.5">
+                    <span>{sigTr.sectionTitle}</span>
+                    <span className="px-1.5 py-0.5 rounded bg-navy-100 text-navy-900 text-[10px] font-bold">
+                      {signatories.length}
+                    </span>
+                  </div>
+                  <p className="text-[10.5px] text-graphite-500 truncate">
+                    {sigTr.sectionSubtitle}
+                  </p>
+                </div>
+              </div>
+              {signatoriesOpen ? (
+                <ChevronUp className="w-4 h-4 text-graphite-500 shrink-0" />
+              ) : (
+                <ChevronDown className="w-4 h-4 text-graphite-500 shrink-0" />
+              )}
+            </button>
+
+            {signatoriesOpen && (
+              <div className="p-3.5 border-t border-graphite-200 space-y-2.5">
+                <div className="space-y-2 max-h-[290px] overflow-y-auto pr-1">
+                  {signatories.map((row, index) => (
+                    <div
+                      key={row.id}
+                      className="rounded-lg border border-graphite-200 bg-graphite-50/50 p-2.5 space-y-2"
+                    >
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-[10px] font-mono font-bold text-graphite-400 w-4 shrink-0">
+                          {index + 1}.
+                        </span>
+                        <input
+                          type="text"
+                          value={row.approvalLabel}
+                          onChange={(e) =>
+                            updateSignatory(row.id, {
+                              approvalLabel: e.target.value,
+                            })
+                          }
+                          list={`approval-presets-${row.id}`}
+                          placeholder={sigTr.approvalPlaceholder}
+                          className="w-32 px-2 py-1 text-[11px] font-bold uppercase rounded border border-graphite-300 bg-white focus:outline-none focus:ring-1 focus:ring-navy-800/30"
+                        />
+                        <datalist id={`approval-presets-${row.id}`}>
+                          {sigTr.approvalPresets.map((preset) => (
+                            <option key={preset} value={preset} />
+                          ))}
+                        </datalist>
+
+                        <input
+                          type="text"
+                          value={row.position}
+                          onChange={(e) =>
+                            updateSignatory(row.id, {
+                              position: e.target.value,
+                            })
+                          }
+                          placeholder={sigTr.positionPlaceholder}
+                          className="flex-1 min-w-0 px-2 py-1 text-[11px] rounded border border-graphite-300 bg-white focus:outline-none focus:ring-1 focus:ring-navy-800/30"
+                        />
+
+                        <button
+                          type="button"
+                          onClick={() => removeSignatoryRow(row.id)}
+                          title={sigTr.removeTitle}
+                          aria-label={sigTr.removeTitle}
+                          className="p-1 rounded text-graphite-400 hover:text-red-600 hover:bg-red-50 transition-colors shrink-0"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-12 gap-1.5 pl-5">
+                        <input
+                          type="text"
+                          value={row.fullName}
+                          onChange={(e) =>
+                            updateSignatory(row.id, {
+                              fullName: e.target.value,
+                            })
+                          }
+                          placeholder={sigTr.fullNamePlaceholder}
+                          className="sm:col-span-5 px-2 py-1 text-[11px] rounded border border-graphite-300 bg-white focus:outline-none focus:ring-1 focus:ring-navy-800/30"
+                        />
+                        <input
+                          type="text"
+                          value={row.organization}
+                          onChange={(e) =>
+                            updateSignatory(row.id, {
+                              organization: e.target.value,
+                            })
+                          }
+                          placeholder={sigTr.orgPlaceholder}
+                          className="sm:col-span-4 px-2 py-1 text-[11px] rounded border border-graphite-300 bg-white focus:outline-none focus:ring-1 focus:ring-navy-800/30"
+                        />
+                        <input
+                          type="text"
+                          value={row.date}
+                          onChange={(e) =>
+                            updateSignatory(row.id, { date: e.target.value })
+                          }
+                          placeholder={sigTr.datePlaceholder}
+                          className="sm:col-span-3 px-2 py-1 text-[11px] rounded border border-graphite-300 bg-white focus:outline-none focus:ring-1 focus:ring-navy-800/30"
+                        />
+                      </div>
+
+                      {savedSignatories.length > 0 && (
+                        <div className="pl-5">
+                          <select
+                            defaultValue=""
+                            onChange={(e) => {
+                              const picked = savedSignatories.find(
+                                (s) => s.id === e.target.value
+                              );
+                              if (!picked) return;
+                              updateSignatory(row.id, {
+                                fullName: picked.fullName,
+                                position: picked.position || row.position,
+                                organization:
+                                  picked.organization || row.organization,
+                              });
+                              e.target.value = "";
+                            }}
+                            className="w-full px-2 py-1 text-[10.5px] rounded border border-navy-200 bg-navy-50/40 text-navy-900"
+                          >
+                            <option value="">
+                              {sigTr.fromDirectoryPlaceholder}
+                            </option>
+                            {savedSignatories.map((s) => (
+                              <option key={s.id} value={s.id}>
+                                {s.fullName} — {s.position} ({s.organization})
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+
+                <div className="flex items-center justify-between gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={addSignatoryRow}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-navy-900 text-white text-[11px] font-semibold hover:bg-navy-800 transition-colors"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>{sigTr.addRowBtn}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setSignatories(createDefaultSignatories(language))
+                    }
+                    className="px-2.5 py-1.5 rounded-lg border border-graphite-300 bg-white text-[11px] font-medium text-graphite-600 hover:bg-graphite-50 transition-colors"
+                  >
+                    {sigTr.resetDefaultsBtn}
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+
           {/* Interactive Prompt Chat Card */}
           <div className="bg-white rounded-xl border border-graphite-200 shadow-sm flex flex-col overflow-hidden h-[460px]">
-            <div className="px-4 py-2.5 bg-navy-950 text-white flex items-center justify-between text-xs font-semibold">
-              <span className="inline-flex items-center gap-1.5">
-                <Sparkles className="w-3.5 h-3.5 text-sky-300" />
-                {tr.chatHeader}
+            <div className="px-4 py-2.5 bg-navy-950 text-white flex items-center justify-between text-xs font-semibold gap-2">
+              <span className="inline-flex items-center gap-1.5 min-w-0 truncate">
+                <Sparkles className="w-3.5 h-3.5 text-sky-300 shrink-0" />
+                <span className="truncate">{tr.chatHeader}</span>
               </span>
-              <span className="text-[10.5px] text-navy-200">
-                {tr.chatSubheader}
-              </span>
+              <div className="flex items-center gap-2 shrink-0">
+                <span className="text-[10.5px] text-navy-200 hidden sm:inline">
+                  {tr.chatSubheader}
+                </span>
+                <VoiceSpeakerToggle
+                  enabled={voiceTtsEnabled}
+                  language={language}
+                  onToggle={() => setVoiceTtsEnabled((v) => !v)}
+                  variant="dark"
+                />
+              </div>
             </div>
 
             <div className="flex-1 overflow-y-auto p-3.5 space-y-3">
@@ -492,6 +943,19 @@ export function AiDocumentStudio() {
                 ))}
               </div>
 
+              {voiceError && (
+                <div className="px-2.5 py-1.5 rounded-lg bg-amber-50 border border-amber-200 text-[11px] text-amber-800 flex items-center justify-between gap-2">
+                  <span>{voiceError}</span>
+                  <button
+                    type="button"
+                    onClick={() => setVoiceError(null)}
+                    className="text-amber-700 hover:text-amber-900 font-bold"
+                  >
+                    ×
+                  </button>
+                </div>
+              )}
+
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
@@ -513,6 +977,15 @@ export function AiDocumentStudio() {
                     docContent ? tr.placeholderRefine : tr.placeholderNew
                   }
                   className="flex-1 px-3 py-2 text-xs rounded-lg border border-graphite-300 bg-white focus:outline-none focus:ring-2 focus:ring-navy-800/20 resize-none"
+                />
+                <VoiceMicButton
+                  language={language}
+                  disabled={loading}
+                  onTranscriptChange={(text) => {
+                    setVoiceError(null);
+                    setPromptInput(text);
+                  }}
+                  onError={(msg) => setVoiceError(msg)}
                 />
                 <button
                   type="submit"
@@ -647,6 +1120,7 @@ export function AiDocumentStudio() {
                 >
                   <PaginatedA4Document
                     content={docContent}
+                    signatories={signatories}
                     language={language}
                     containerRef={previewRef}
                     onPageCountChange={setRenderedPageCount}

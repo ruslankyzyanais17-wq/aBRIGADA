@@ -3,6 +3,15 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { AppLanguage } from "@/types/document";
 
+export interface StudioSignatoryRow {
+  id: string;
+  approvalLabel: string;
+  position: string;
+  organization: string;
+  fullName: string;
+  date: string;
+}
+
 type DocBlock =
   | { id: string; kind: "h1"; text: string }
   | { id: string; kind: "h2"; text: string }
@@ -10,9 +19,14 @@ type DocBlock =
   | { id: string; kind: "bullet"; text: string }
   | { id: string; kind: "numbered"; num: string; text: string }
   | { id: string; kind: "paragraph"; text: string }
-  | { id: string; kind: "table"; headers: string[]; rows: string[][] };
+  | { id: string; kind: "table"; headers: string[]; rows: string[][] }
+  | { id: string; kind: "signatory_row"; row: StudioSignatoryRow };
 
-function parseMarkdownToBlocks(content: string): DocBlock[] {
+function parseMarkdownToBlocks(
+  content: string,
+  signatories: StudioSignatoryRow[],
+  language: AppLanguage
+): DocBlock[] {
   const lines = content.split("\n");
   const blocks: DocBlock[] = [];
   let i = 0;
@@ -23,6 +37,16 @@ function parseMarkdownToBlocks(content: string): DocBlock[] {
     const trimmed = raw.trim();
 
     if (!trimmed) {
+      i += 1;
+      continue;
+    }
+
+    // Skip old placeholder bullet signature lines if structured signatories are provided
+    if (
+      signatories.length > 0 &&
+      trimmed.startsWith("- ") &&
+      trimmed.includes("_______")
+    ) {
       i += 1;
       continue;
     }
@@ -54,9 +78,17 @@ function parseMarkdownToBlocks(content: string): DocBlock[] {
     }
 
     if (trimmed.startsWith("# ")) {
-      blocks.push({ id: `b-${seq++}`, kind: "h1", text: trimmed.slice(2).trim() });
+      blocks.push({
+        id: `b-${seq++}`,
+        kind: "h1",
+        text: trimmed.slice(2).trim(),
+      });
     } else if (trimmed.startsWith("## ")) {
-      blocks.push({ id: `b-${seq++}`, kind: "h2", text: trimmed.slice(3).trim() });
+      blocks.push({
+        id: `b-${seq++}`,
+        kind: "h2",
+        text: trimmed.slice(3).trim(),
+      });
     } else if (trimmed === "---") {
       blocks.push({ id: `b-${seq++}`, kind: "hr" });
     } else if (trimmed.startsWith("- ")) {
@@ -80,6 +112,29 @@ function parseMarkdownToBlocks(content: string): DocBlock[] {
     }
 
     i += 1;
+  }
+
+  // Append structured official signatory rows cleanly at the end of the document
+  if (signatories.length > 0) {
+    const hasSignatureHeading = blocks.some(
+      (b) =>
+        b.kind === "h2" &&
+        /(подпис|қолдар|signature|approval)/i.test(b.text)
+    );
+
+    if (!hasSignatureHeading) {
+      const sigHeading =
+        language === "kz"
+          ? "Келісу және жауапты тұлғалардың қолдары"
+          : language === "en"
+          ? "Approval & Project Signatories"
+          : "Согласование и подписи руководителей проекта";
+      blocks.push({ id: `b-${seq++}`, kind: "h2", text: sigHeading });
+    }
+
+    for (const row of signatories) {
+      blocks.push({ id: `sig-${row.id}-${seq++}`, kind: "signatory_row", row });
+    }
   }
 
   return blocks;
@@ -106,7 +161,11 @@ function renderInlineFormatted(text: string): React.ReactNode {
   });
 }
 
-function renderBlock(block: DocBlock, isFirstOnPage: boolean): React.ReactNode {
+function renderBlock(
+  block: DocBlock,
+  isFirstOnPage: boolean,
+  language: AppLanguage
+): React.ReactNode {
   switch (block.kind) {
     case "h1":
       return (
@@ -186,11 +245,64 @@ function renderBlock(block: DocBlock, isFirstOnPage: boolean): React.ReactNode {
           </table>
         </div>
       );
+    case "signatory_row": {
+      const r = block.row;
+      const sigCaption =
+        language === "kz"
+          ? "қолы"
+          : language === "en"
+          ? "signature"
+          : "подпись";
+      const fioFallback =
+        language === "kz"
+          ? "Аты-жөні"
+          : language === "en"
+          ? "Full Name"
+          : "Ф.И.О.";
+      return (
+        <div className="py-2.5 border-b border-black/20 last:border-b-0">
+          <div className="grid grid-cols-[1.35fr_0.8fr_1fr] items-end gap-3 text-[10.5pt] leading-[1.3]">
+            <div>
+              {r.approvalLabel && (
+                <div className="text-[9.5pt] font-bold uppercase tracking-wide text-black">
+                  {r.approvalLabel}
+                </div>
+              )}
+              <div className="font-semibold text-black mt-0.5">
+                {r.position || "______________________"}
+              </div>
+              {r.organization && (
+                <div className="text-[9.5pt] text-slate-700 mt-0.5">
+                  {r.organization}
+                </div>
+              )}
+            </div>
+
+            <div className="text-center pb-0.5">
+              <div className="border-b border-black/70 h-7" />
+              <div className="text-[8pt] text-slate-500 mt-0.5">
+                ({sigCaption})
+              </div>
+            </div>
+
+            <div className="text-right pb-0.5">
+              <div className="font-semibold text-black border-b border-black/40 pb-0.5">
+                {r.fullName || fioFallback}
+              </div>
+              <div className="text-[8.5pt] text-slate-600 mt-0.5">
+                {r.date || "«___» __________ 20__ г."}
+              </div>
+            </div>
+          </div>
+        </div>
+      );
+    }
   }
 }
 
 interface PaginatedA4DocumentProps {
   content: string;
+  signatories?: StudioSignatoryRow[];
   language: AppLanguage;
   containerRef: React.RefObject<HTMLDivElement>;
   onPageCountChange?: (count: number) => void;
@@ -198,11 +310,15 @@ interface PaginatedA4DocumentProps {
 
 export function PaginatedA4Document({
   content,
+  signatories = [],
   language,
   containerRef,
   onPageCountChange,
 }: PaginatedA4DocumentProps) {
-  const blocks = useMemo(() => parseMarkdownToBlocks(content), [content]);
+  const blocks = useMemo(
+    () => parseMarkdownToBlocks(content, signatories, language),
+    [content, signatories, language]
+  );
   const measureRef = useRef<HTMLDivElement>(null);
   const rulerRef = useRef<HTMLDivElement>(null);
 
@@ -223,12 +339,12 @@ export function PaginatedA4Document({
     if (pxPer100Mm <= 0) return;
 
     const pxPerMm = pxPer100Mm / 100;
-    // A4 height 297mm - 20mm top - 22mm bottom (leaves clean room for page footer) = 255mm usable;
-    // keep 246mm safe budget so lines never touch bottom margin
     const maxPageContentPx = 246 * pxPerMm;
 
     const childNodes = Array.from(measureEl.children) as HTMLElement[];
-    const heights = childNodes.map((node) => node.getBoundingClientRect().height);
+    const heights = childNodes.map(
+      (node) => node.getBoundingClientRect().height
+    );
 
     const computedPages: DocBlock[][] = [];
     let currentPage: DocBlock[] = [];
@@ -239,7 +355,6 @@ export function PaginatedA4Document({
       const h = heights[idx] ?? 24;
       const nextHeight = idx + 1 < blocks.length ? heights[idx + 1] ?? 0 : 0;
 
-      // Prevent orphan heading at bottom of page (keep h2 attached to next block)
       const needsKeepWithNext =
         block.kind === "h2" &&
         currentPage.length > 0 &&
@@ -274,7 +389,7 @@ export function PaginatedA4Document({
 
   return (
     <div className="relative">
-      {/* Hidden exact-width (170mm = 210mm - 25mm left - 15mm right) measurement canvas */}
+      {/* Hidden exact-width (170mm) measurement canvas */}
       <div
         aria-hidden="true"
         className="pointer-events-none fixed -left-[9999px] top-0 opacity-0"
@@ -286,12 +401,14 @@ export function PaginatedA4Document({
           style={{ width: "170mm" }}
         >
           {blocks.map((block) => (
-            <div key={`m-${block.id}`}>{renderBlock(block, false)}</div>
+            <div key={`m-${block.id}`}>
+              {renderBlock(block, false, language)}
+            </div>
           ))}
         </div>
       </div>
 
-      {/* Rendered Discrete A4 Sheets (1:1 match with exported PDF pages) */}
+      {/* Rendered Discrete A4 Sheets */}
       <div ref={containerRef} className="space-y-6">
         {pages.map((pageBlocks, pageIdx) => (
           <div
@@ -310,12 +427,11 @@ export function PaginatedA4Document({
             <div>
               {pageBlocks.map((block, bIdx) => (
                 <React.Fragment key={block.id}>
-                  {renderBlock(block, bIdx === 0)}
+                  {renderBlock(block, bIdx === 0, language)}
                 </React.Fragment>
               ))}
             </div>
 
-            {/* Clean Footer Page Number inside bottom 20mm margin */}
             <div
               className="absolute left-0 right-0 text-center text-[9.5pt] text-slate-500 font-serif"
               style={{ bottom: "9mm" }}

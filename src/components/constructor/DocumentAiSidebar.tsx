@@ -20,6 +20,11 @@ import {
   EditableAiDocField,
 } from "@/types/document";
 import { NEW_MODULES_I18N } from "@/lib/i18n/newModulesTranslations";
+import {
+  VoiceMicButton,
+  VoiceSpeakerToggle,
+  speakAiText,
+} from "@/components/ai/VoiceAssistantControls";
 
 interface ChatEntry {
   id: string;
@@ -65,6 +70,8 @@ export function DocumentAiSidebar({
   const [autoApply, setAutoApply] = useState(true);
   const [promptInput, setPromptInput] = useState("");
   const [loading, setLoading] = useState(false);
+  const [voiceTtsEnabled, setVoiceTtsEnabled] = useState(false);
+  const [voiceError, setVoiceError] = useState<string | null>(null);
   const [lastBackup, setLastBackup] = useState<Partial<
     Record<EditableAiDocField, string>
   > | null>(null);
@@ -179,6 +186,9 @@ export function DocumentAiSidebar({
           applied: autoApply && hasUpdates,
         },
       ]);
+      if (voiceTtsEnabled) {
+        speakAiText(data.reply, language);
+      }
     } catch (err) {
       setMessages((prev) => [
         ...prev,
@@ -210,6 +220,12 @@ export function DocumentAiSidebar({
         </div>
 
         <div className="flex items-center gap-1">
+          <VoiceSpeakerToggle
+            enabled={voiceTtsEnabled}
+            language={language}
+            onToggle={() => setVoiceTtsEnabled((v) => !v)}
+            variant="dark"
+          />
           {lastBackup && (
             <button
               type="button"
@@ -368,6 +384,19 @@ export function DocumentAiSidebar({
           ))}
         </div>
 
+        {voiceError && (
+          <div className="px-2.5 py-1.5 rounded-lg bg-amber-50 border border-amber-200 text-[11px] text-amber-800 flex items-center justify-between gap-2">
+            <span>{voiceError}</span>
+            <button
+              type="button"
+              onClick={() => setVoiceError(null)}
+              className="text-amber-700 hover:text-amber-900 font-bold"
+            >
+              ×
+            </button>
+          </div>
+        )}
+
         <form
           onSubmit={(e) => {
             e.preventDefault();
@@ -387,6 +416,15 @@ export function DocumentAiSidebar({
             }}
             placeholder={tr.placeholder}
             className="flex-1 px-3 py-2 text-xs rounded-lg border border-graphite-300 bg-white focus:outline-none focus:ring-2 focus:ring-navy-800/20 focus:border-navy-800 resize-none"
+          />
+          <VoiceMicButton
+            language={language}
+            disabled={loading}
+            onTranscriptChange={(text) => {
+              setVoiceError(null);
+              setPromptInput(text);
+            }}
+            onError={(msg) => setVoiceError(msg)}
           />
           <button
             type="submit"
