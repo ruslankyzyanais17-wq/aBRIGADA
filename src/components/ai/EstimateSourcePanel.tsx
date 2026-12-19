@@ -1,12 +1,14 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import {
   CheckSquare,
   ChevronDown,
   ChevronUp,
   FileSpreadsheet,
   Loader2,
+  Scale,
   Sparkles,
   Square,
   Table2,
@@ -237,6 +239,20 @@ export function EstimateSourcePanel({
               <Sparkles className="w-3 h-3 text-emerald-700" />
               <span>{tr.sampleBtn}</span>
             </button>
+
+            <Link
+              href="/audit"
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-red-200 bg-red-50/80 hover:bg-red-100 text-red-800 text-[11px] font-semibold transition-colors"
+            >
+              <Scale className="w-3 h-3 text-red-600" />
+              <span>
+                {language === "kz"
+                  ? "Артық төлем аудиті"
+                  : language === "en"
+                  ? "Overpayment Audit"
+                  : "Аудит переплат"}
+              </span>
+            </Link>
 
             {!compact && (
               <span className="text-[10px] text-graphite-500 ml-auto">

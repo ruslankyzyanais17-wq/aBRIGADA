@@ -15,6 +15,7 @@ import {
   Kanban,
   LogIn,
   Menu,
+  Scale,
   ShieldCheck,
   Sparkles,
   UserCircle2,
@@ -66,6 +67,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       ? "AI Studio"
       : "AI-Помощник";
 
+  const auditLabel =
+    language === "kz"
+      ? "Смета аудиті"
+      : language === "en"
+      ? "Cost Audit"
+      : "Аудит смет";
+
   const navItems: NavItem[] = [
     {
       href: "/",
@@ -95,6 +103,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       label: aiStudioLabel,
       icon: Bot,
       matchPrefix: "/ai-studio",
+    },
+    {
+      href: "/audit",
+      label: auditLabel,
+      icon: Scale,
+      matchPrefix: "/audit",
     },
     {
       href: "/chatgpt",
