@@ -1,5 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { resolveOpenAiConfig } from "@/lib/openaiServer";
+import {
+  buildEstimateInjectSnippets,
+  formatEstimateForLlm,
+} from "@/lib/estimatePromptHelper";
 import { generateMockDocumentContent } from "@/data/mockAiResponses";
 import { generateLocalizedMockDocumentContent } from "@/data/localizedMockAi";
 import { getLocalizedTemplate } from "@/lib/i18n/translations";
@@ -377,23 +381,48 @@ export async function POST(request: NextRequest) {
       attachments: body.currentDoc?.attachments ?? "",
     };
 
+    const estimateContext = body.estimateContext ?? null;
     const { apiKey, baseUrl, model } = resolveOpenAiConfig(request);
 
     if (!apiKey) {
       await new Promise((resolve) => setTimeout(resolve, 480));
-      return NextResponse.json(
-        runSmartMockAssist({
-          docType,
-          language,
-          prompt,
-          targetFields,
-          detailLevel,
-          currentDoc,
-        })
-      );
+      const baseResp = runSmartMockAssist({
+        docType,
+        language,
+        prompt,
+        targetFields,
+        detailLevel,
+        currentDoc,
+      });
+
+      if (estimateContext && estimateContext.fileNames.length > 0) {
+        const snippets = buildEstimateInjectSnippets(
+          estimateContext,
+          `${currentDoc.workName} ${prompt}`,
+          language
+        );
+        const updatedFields = { ...baseResp.updatedFields };
+        if (targetFields.includes("workDescription") && updatedFields.workDescription) {
+          updatedFields.workDescription = `${updatedFields.workDescription} ${snippets.workVolumeNote}`;
+        }
+        if (targetFields.includes("materials") && updatedFields.materials) {
+          updatedFields.materials = `${updatedFields.materials}\n${snippets.materialsNote}`;
+        }
+        if (targetFields.includes("attachments") && updatedFields.attachments) {
+          updatedFields.attachments = `${updatedFields.attachments}; ${snippets.attachmentNote}`;
+        }
+        return NextResponse.json({
+          ...baseResp,
+          reply: `${baseResp.reply} (${estimateContext.fileNames.join(", ")})`,
+          updatedFields,
+        });
+      }
+
+      return NextResponse.json(baseResp);
     }
 
     const templateMeta = getLocalizedTemplate(docType, language);
+    const estimateBlock = formatEstimateForLlm(estimateContext);
 
     const detailDirective =
       detailLevel === "concise"
@@ -405,6 +434,7 @@ export async function POST(request: NextRequest) {
     const systemPrompt = `Ты — встроенный интерактивный AI-ассистент инженера ПТО в Республике Казахстан.
 Пользователь редактирует строительный документ: ${templateMeta.title} (${templateMeta.standardRef}).
 Ты должен отредактировать ТОЛЬКО указанные пользователем целевые поля (${targetFields.join(", ")}), строго следуя его инструкции и нормативам РК (СН РК, СП РК, СТ РК, ПУЭ РК, ГОСТ).
+Если ниже передана загруженная смета, ОБЯЗАТЕЛЬНО подставь фактические объёмы (м³ бетона, т арматуры, м² опалубки, марки, шифры расценок) из сметы.
 ${detailDirective}
 
 Верни строго JSON без markdown:
@@ -413,7 +443,7 @@ ${detailDirective}
   "updatedFields": {
     // Только ключи из [${targetFields.map((f) => `"${f}"`).join(", ")}] с обновленным текстом
   }
-}`;
+}${estimateBlock ? `\n\n${estimateBlock}` : ""}`;
 
     const llmRes = await fetch(`${baseUrl}/chat/completions`, {
       method: "POST",

@@ -34,6 +34,8 @@ import { useAuth } from "@/lib/auth/AuthContext";
 import { NEW_MODULES_I18N } from "@/lib/i18n/newModulesTranslations";
 import { exportA4ElementToPdf } from "@/lib/pdfExport";
 import { getOpenAiHeaders } from "@/lib/openaiClient";
+import { buildActiveEstimateContext } from "@/lib/estimateStore";
+import { EstimateSourcePanel } from "@/components/ai/EstimateSourcePanel";
 import {
   A4TypographySettings,
   DEFAULT_A4_TYPOGRAPHY,
@@ -456,6 +458,7 @@ export function AiDocumentStudio() {
           language,
           projectName,
           currentContent: docContent,
+          estimateContext: buildActiveEstimateContext(),
         }),
       });
 
@@ -822,6 +825,9 @@ export function AiDocumentStudio() {
               </div>
             </div>
           </div>
+
+          {/* Source Estimates & BOQ Card for AI */}
+          <EstimateSourcePanel language={language} defaultOpen={true} />
 
           {/* Signatories & Project Leaders Card */}
           <div className="bg-white rounded-xl border border-graphite-200 shadow-sm overflow-hidden">

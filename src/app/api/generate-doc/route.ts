@@ -4,6 +4,11 @@ import { generateMockDocumentContent } from "@/data/mockAiResponses";
 import { generateLocalizedMockDocumentContent } from "@/data/localizedMockAi";
 import { getLocalizedTemplate } from "@/lib/i18n/translations";
 import {
+  buildEstimateInjectSnippets,
+  formatEstimateForLlm,
+} from "@/lib/estimatePromptHelper";
+import {
+  AiEstimateContextPayload,
   AppLanguage,
   DocumentTemplateId,
   GenerateDocRequest,
@@ -23,7 +28,8 @@ const SYSTEM_PROMPT_KZ_PTO = `Ты — опытный ведущий инжен�
 1. Пиши сухим, официальным, строгим техническим языком, принятым в исполнительной документации РК — без воды, вступлений и разговорных выражений.
 2. Ссылайся ИСКЛЮЧИТЕЛЬНО на актуальные строительные нормативы, действующие в Республике Казахстан: СН РК, СП РК, СТ РК, ПУЭ РК, ГОСТ (межгосударственные стандарты, действующие в РК), Закон РК «Об архитектурной, градостроительной и строительной деятельности». Не используй устаревшие СНиП РФ или российские СП РФ (например, СП 70.13330).
 3. Указывай реалистичные марки материалов, классы бетона/арматуры, ссылки на сертификаты соответствия СТ РК / паспорта качества, а также обязательные расчетные контролируемые параметры и нормативные допуски по СН РК / СП РК для конкретной конструкции.
-4. Верни ответ строго в формате JSON без markdown-обертки со следующими полями:
+4. Если ниже передана загруженная смета (ВОР), ОБЯЗАТЕЛЬНО подставь фактические объёмы бетона (м³), арматуры (т), опалубки (м²), шифры расценок и стоимость из сметы.
+5. Верни ответ строго в формате JSON без markdown-обертки со следующими полями:
 {
   "workDescription": "...",
   "materials": "...",
@@ -59,17 +65,34 @@ function getMockByLanguage(
   docType: DocumentTemplateId,
   workName: string,
   language: AppLanguage,
-  objectName?: string
+  objectName?: string,
+  estimateContext?: AiEstimateContextPayload | null
 ): GenerateDocResponse {
-  if (language === "ru") {
-    return generateMockDocumentContent(docType, workName, objectName);
+  const base =
+    language === "ru"
+      ? generateMockDocumentContent(docType, workName, objectName)
+      : generateLocalizedMockDocumentContent(
+          docType,
+          workName,
+          language,
+          objectName
+        );
+
+  if (!estimateContext || estimateContext.fileNames.length === 0) {
+    return base;
   }
-  return generateLocalizedMockDocumentContent(
-    docType,
+
+  const snippets = buildEstimateInjectSnippets(
+    estimateContext,
     workName,
-    language,
-    objectName
+    language
   );
+  return {
+    ...base,
+    workDescription: `${base.workDescription} ${snippets.workVolumeNote}`,
+    materials: `${base.materials}\n${snippets.materialsNote}`,
+    suggestedAttachments: `${base.suggestedAttachments}; ${snippets.attachmentNote}`,
+  };
 }
 
 export async function POST(request: NextRequest) {
@@ -83,6 +106,7 @@ export async function POST(request: NextRequest) {
       : "ru";
     const workName = (body.workName ?? "").trim();
     const objectName = (body.objectName ?? "").trim();
+    const estimateContext = body.estimateContext ?? null;
 
     if (!workName) {
       const errMsg =
@@ -102,16 +126,14 @@ export async function POST(request: NextRequest) {
         docType,
         workName,
         language,
-        objectName
+        objectName,
+        estimateContext
       );
       return NextResponse.json(mockResult, { status: 200 });
     }
 
-    // baseUrl and model are resolved via resolveOpenAiConfig(request) above
-
-
-
     const templateMeta = getLocalizedTemplate(docType, language);
+    const estimateBlock = formatEstimateForLlm(estimateContext);
 
     const userPrompt = [
       `Язык ответа: ${LANGUAGE_DIRECTIVES[language]}`,
@@ -119,10 +141,11 @@ export async function POST(request: NextRequest) {
       `Специфика данного вида акта: ${DOC_TYPE_INSTRUCTIONS[docType]}`,
       objectName ? `Объект строительства: ${objectName}` : null,
       `Наименование выполненных работ: ${workName}`,
-      `Сформируй содержательную часть документа строго под указанный тип акта, наименование работ и язык ответа в формате JSON.`,
+      estimateBlock || null,
+      `Сформируй содержательную часть документа строго под указанный тип акта, наименование работ, данные загруженной сметы (если указана) и язык ответа в формате JSON.`,
     ]
       .filter(Boolean)
-      .join("\n");
+      .join("\n\n");
 
     const llmResponse = await fetch(`${baseUrl}/chat/completions`, {
       method: "POST",
@@ -151,7 +174,8 @@ export async function POST(request: NextRequest) {
         docType,
         workName,
         language,
-        objectName
+        objectName,
+        estimateContext
       );
       return NextResponse.json(
         {
@@ -172,7 +196,8 @@ export async function POST(request: NextRequest) {
         docType,
         workName,
         language,
-        objectName
+        objectName,
+        estimateContext
       );
       return NextResponse.json(fallback, { status: 200 });
     }

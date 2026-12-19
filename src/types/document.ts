@@ -103,6 +103,7 @@ export interface GenerateDocRequest {
   workName: string;
   objectName?: string;
   language?: AppLanguage;
+  estimateContext?: AiEstimateContextPayload | null;
 }
 
 export interface GenerateDocResponse {
@@ -264,6 +265,7 @@ export interface AiAssistRequest {
     nextWorkPermission: string;
     attachments: string;
   };
+  estimateContext?: AiEstimateContextPayload | null;
 }
 
 export interface AiAssistResponse {
@@ -295,6 +297,7 @@ export interface AiStudioRequest {
   language?: AppLanguage;
   projectName?: string;
   currentContent?: string;
+  estimateContext?: AiEstimateContextPayload | null;
 }
 
 export interface AiStudioResponse {
@@ -306,4 +309,63 @@ export interface AiStudioResponse {
   estimatedPages: number;
   wordCount: number;
   sectionsCount: number;
+}
+
+/* ============================================================================
+ * Uploaded Estimates (Смета / ВОР / Спецификация) Context for AI
+ * ========================================================================== */
+
+export type EstimateMaterialCategory =
+  | "concrete"
+  | "rebar"
+  | "formwork"
+  | "earthwork"
+  | "waterproofing"
+  | "masonry"
+  | "electrical"
+  | "plumbing"
+  | "finishing"
+  | "other";
+
+export interface EstimateItem {
+  code: string;
+  name: string;
+  unit: string;
+  quantity: number;
+  unitPrice?: number | null;
+  totalPrice?: number | null;
+  category: EstimateMaterialCategory;
+}
+
+export interface EstimateSummary {
+  totalItems: number;
+  concreteM3: number;
+  concreteGrades: string[];
+  rebarTons: number;
+  rebarGrades: string[];
+  formworkM2: number;
+  earthworkM3: number;
+  waterproofingM2: number;
+  masonryM3: number;
+  cableMeters: number;
+  totalCostKzt: number;
+}
+
+export interface UploadedEstimateDoc {
+  id: string;
+  fileName: string;
+  fileType: "xlsx" | "xls" | "csv" | "docx" | "txt" | "pdf";
+  uploadedAt: string;
+  enabledForAi: boolean;
+  items: EstimateItem[];
+  summary: EstimateSummary;
+  /** Compact plain-text / table representation for LLM prompt grounding */
+  rawText: string;
+}
+
+export interface AiEstimateContextPayload {
+  fileNames: string[];
+  summary: EstimateSummary;
+  items: EstimateItem[];
+  rawText: string;
 }

@@ -1,7 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { resolveOpenAiConfig } from "@/lib/openaiServer";
 import {
+  buildEstimateMarkdownSection,
+  formatEstimateForLlm,
+} from "@/lib/estimatePromptHelper";
+import {
   AiDetailLevel,
+  AiEstimateContextPayload,
   AiStudioCategory,
   AiStudioRequest,
   AiStudioResponse,
@@ -489,6 +494,32 @@ function buildLocalizedMockStudioDocument(req: {
   };
 }
 
+function enrichStudioMockWithEstimate(
+  resp: AiStudioResponse,
+  estimateContext: AiEstimateContextPayload | null | undefined,
+  language: AppLanguage
+): AiStudioResponse {
+  if (!estimateContext || estimateContext.fileNames.length === 0) return resp;
+  const section = buildEstimateMarkdownSection(estimateContext, language);
+  if (!section) return resp;
+
+  const content = `${resp.content.trim()}\n\n${section}`;
+  const stats = computeDocStats(content);
+  const note =
+    language === "kz"
+      ? ` Жүктелген смета деректері ескерілді (${estimateContext.fileNames.join(", ")}).`
+      : language === "en"
+      ? ` Grounded with uploaded estimate data (${estimateContext.fileNames.join(", ")}).`
+      : ` В документ автоматически подставлены объёмы из сметы (${estimateContext.fileNames.join(", ")}).`;
+
+  return {
+    ...resp,
+    content,
+    reply: `${resp.reply}${note}`,
+    ...stats,
+  };
+}
+
 export async function POST(request: NextRequest) {
   try {
     const body = (await request.json()) as Partial<AiStudioRequest>;
@@ -512,28 +543,34 @@ export async function POST(request: NextRequest) {
       body.language === "kz" || body.language === "en" ? body.language : "ru";
     const projectName = (body.projectName ?? "").trim();
     const currentContent = (body.currentContent ?? "").trim();
+    const estimateContext = body.estimateContext ?? null;
 
     const { apiKey, baseUrl, model } = resolveOpenAiConfig(request);
 
     if (!apiKey) {
       await new Promise((resolve) => setTimeout(resolve, 650));
       return NextResponse.json(
-        buildLocalizedMockStudioDocument({
-          prompt,
-          docCategory,
-          targetPages,
-          detailLevel,
-          style,
-          language,
-          projectName,
-          currentContent,
-        })
+        enrichStudioMockWithEstimate(
+          buildLocalizedMockStudioDocument({
+            prompt,
+            docCategory,
+            targetPages,
+            detailLevel,
+            style,
+            language,
+            projectName,
+            currentContent,
+          }),
+          estimateContext,
+          language
+        )
       );
     }
 
     const effectivePages = extractRequestedPagesFromPrompt(prompt, targetPages);
     const minTargetWords = effectivePages * WORDS_PER_A4_PAGE;
     const meta = CATEGORY_META[docCategory] ?? CATEGORY_META.custom;
+    const estimateBlock = formatEstimateForLlm(estimateContext);
 
     const langRule =
       language === "kz"
@@ -550,12 +587,13 @@ ${langRule}
 1. НИКОГДА не цитируй сам промпт пользователя (например, «на основании запроса: распиши на 4 страницы») и не пиши служебные строки вроде «Стиль изложения» или «Запрошенный объём» в тексте документа! Пиши сразу как готовый официальный документ.
 2. Оформляй структурированным Markdown (# заголовок, ## разделы, списки, таблицы).
 3. Если передан currentContent, бережно отредактируй/дополни его по новому запросу пользователя.
-4. Верни строго JSON:
+4. Если ниже передана загруженная смета (ВОР), ОБЯЗАТЕЛЬНО используй реальные объёмы (бетон м³, арматура т, опалубка м², марки, шифры расценок и стоимость) из этой сметы и включи таблицу ведомости ресурсов по смете.
+5. Верни строго JSON:
 {
   "title": "Краткое название документа",
   "reply": "Краткий комментарий пользователю (1–2 предложения) о выполненной задаче",
   "content": "Полный текст документа в Markdown"
-}`;
+}${estimateBlock ? `\n\n${estimateBlock}` : ""}`;
 
     const llmRes = await fetch(`${baseUrl}/chat/completions`, {
       method: "POST",

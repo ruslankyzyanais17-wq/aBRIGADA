@@ -1,6 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
-import { AppLanguage } from "@/types/document";
+import { AiEstimateContextPayload, AppLanguage } from "@/types/document";
 import { resolveOpenAiConfig } from "@/lib/openaiServer";
+import {
+  buildEstimateOfflineChatAnswer,
+  formatEstimateForLlm,
+} from "@/lib/estimatePromptHelper";
 
 type ChatGptMode = "pto_engineer" | "norms_expert" | "general";
 
@@ -84,6 +88,7 @@ export async function POST(request: NextRequest) {
       language?: AppLanguage;
       mode?: ChatGptMode;
       model?: string;
+      estimateContext?: AiEstimateContextPayload | null;
     };
 
     const language: AppLanguage =
@@ -115,18 +120,33 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    const estimateContext = body.estimateContext ?? null;
     const cfg = resolveOpenAiConfig(request, body.model);
 
     if (!cfg.apiKey) {
       await new Promise((r) => setTimeout(r, 400));
+      const reply =
+        estimateContext && estimateContext.fileNames.length > 0
+          ? buildEstimateOfflineChatAnswer(
+              lastUserMessage,
+              estimateContext,
+              language
+            )
+          : buildOfflineDemoReply(lastUserMessage, language);
       return NextResponse.json({
-        reply: buildOfflineDemoReply(lastUserMessage, language),
-        model: "aBRIGADA Demo (No OpenAI Key)",
+        reply,
+        model:
+          estimateContext && estimateContext.fileNames.length > 0
+            ? "aBRIGADA Estimate Analyzer (Local)"
+            : "aBRIGADA Demo (No OpenAI Key)",
         source: "demo",
       });
     }
 
-    const systemPrompt = `${MODE_PROMPTS[mode]}\n\n${LANGUAGE_RULES[language]}`;
+    const estimateBlock = formatEstimateForLlm(estimateContext);
+    const systemPrompt = `${MODE_PROMPTS[mode]}\n\n${LANGUAGE_RULES[language]}${
+      estimateBlock ? `\n\n${estimateBlock}` : ""
+    }`;
 
     const llmRes = await fetch(`${cfg.baseUrl}/chat/completions`, {
       method: "POST",

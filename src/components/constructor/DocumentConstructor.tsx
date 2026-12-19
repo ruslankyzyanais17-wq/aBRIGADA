@@ -41,6 +41,8 @@ import { getDocumentById, getFolders, saveDocument } from "@/lib/storage";
 import { createEmptyDocument, STATUS_META } from "@/lib/utils";
 import { exportA4ElementToPdf } from "@/lib/pdfExport";
 import { getOpenAiHeaders } from "@/lib/openaiClient";
+import { buildActiveEstimateContext } from "@/lib/estimateStore";
+import { EstimateSourcePanel } from "@/components/ai/EstimateSourcePanel";
 import { useAuth } from "@/lib/auth/AuthContext";
 import { useLanguage } from "@/lib/i18n/LanguageContext";
 import {
@@ -445,6 +447,7 @@ export function DocumentConstructor({
           workName: effectiveWorkName,
           objectName: localizedDoc.objectName,
           language,
+          estimateContext: buildActiveEstimateContext(),
         }),
       });
 
@@ -869,6 +872,13 @@ export function DocumentConstructor({
                   </span>
                 </div>
               )}
+
+              {/* Uploaded Estimate / BOQ Context for AI */}
+              <EstimateSourcePanel
+                language={language}
+                compact
+                defaultOpen={false}
+              />
 
               {/* Primary AI Generate Button */}
               <button

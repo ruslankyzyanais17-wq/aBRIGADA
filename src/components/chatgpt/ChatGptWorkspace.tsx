@@ -27,6 +27,8 @@ import {
   loadOpenAiConfig,
   saveOpenAiConfig,
 } from "@/lib/openaiClient";
+import { buildActiveEstimateContext } from "@/lib/estimateStore";
+import { EstimateSourcePanel } from "@/components/ai/EstimateSourcePanel";
 import {
   VoiceMicButton,
   VoiceSpeakerToggle,
@@ -510,6 +512,7 @@ export function ChatGptWorkspace() {
           language,
           mode,
           model,
+          estimateContext: buildActiveEstimateContext(),
         }),
       });
       const data = (await res.json()) as {
@@ -785,6 +788,9 @@ export function ChatGptWorkspace() {
               )}
             </div>
           </div>
+
+          {/* Uploaded Estimates & Source Docs for ChatGPT */}
+          <EstimateSourcePanel language={language} defaultOpen={true} />
 
           {/* Conversation History Card */}
           <div className="bg-white rounded-xl border border-graphite-200 shadow-sm overflow-hidden">

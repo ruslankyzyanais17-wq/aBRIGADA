@@ -21,6 +21,8 @@ import {
 } from "@/types/document";
 import { NEW_MODULES_I18N } from "@/lib/i18n/newModulesTranslations";
 import { getOpenAiHeaders } from "@/lib/openaiClient";
+import { buildActiveEstimateContext } from "@/lib/estimateStore";
+import { EstimateSourcePanel } from "@/components/ai/EstimateSourcePanel";
 import {
   VoiceMicButton,
   VoiceSpeakerToggle,
@@ -159,6 +161,7 @@ export function DocumentAiSidebar({
             nextWorkPermission: doc.nextWorkPermission,
             attachments: doc.attachments,
           },
+          estimateContext: buildActiveEstimateContext(),
         }),
       });
 
@@ -321,6 +324,12 @@ export function DocumentAiSidebar({
             </button>
           ))}
         </div>
+
+        <EstimateSourcePanel
+          language={language}
+          compact
+          defaultOpen={false}
+        />
       </div>
 
       {/* Chat Messages */}
