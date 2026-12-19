@@ -1,10 +1,53 @@
 import * as XLSX from "xlsx";
 import {
   AppLanguage,
+  ConstructionStageId,
   EstimateItem,
   EstimateMaterialCategory,
   UploadedEstimateDoc,
 } from "@/types/document";
+
+export const AUDIT_STORAGE_KEY = "abrigada_estimate_audit_v1";
+export const AUDIT_CHANGE_EVENT = "abrigada:audit-changed";
+
+export const STAGE_ORDER: ConstructionStageId[] = [
+  "geodesy",
+  "foundation",
+  "frame",
+  "envelope",
+  "mep",
+  "finishing",
+];
+
+export const STAGE_LABELS: Record<
+  AppLanguage,
+  Record<ConstructionStageId, { short: string; full: string }>
+> = {
+  ru: {
+    geodesy: { short: "Геодезия / Котлован", full: "1. Геодезия и земляные работы" },
+    foundation: { short: "Фундамент", full: "2. Фундамент и гидроизоляция" },
+    frame: { short: "Каркас / Монолит", full: "3. Монолитный каркас" },
+    envelope: { short: "Кладка / Фасад", full: "4. Ограждающие конструкции и фасад" },
+    mep: { short: "Инженерные сети", full: "5. Инженерные сети (ЭОМ / ОВиК)" },
+    finishing: { short: "Отделка", full: "6. Отделочные работы и сдача" },
+  },
+  kz: {
+    geodesy: { short: "Геодезия / Қазаншұңқыр", full: "1. Геодезия және жер жұмыстары" },
+    foundation: { short: "Іргетас", full: "2. Іргетас және гидрооқшаулау" },
+    frame: { short: "Қаңқа / Монолит", full: "3. Монолитті қаңқа" },
+    envelope: { short: "Қалау / Қасбет", full: "4. Қоршау конструкциялары мен қасбет" },
+    mep: { short: "Инженерлік желілер", full: "5. Инженерлік желілер" },
+    finishing: { short: "Әрлеу", full: "6. Әрлеу жұмыстары" },
+  },
+  en: {
+    geodesy: { short: "Geodesy / Earthwork", full: "1. Geodesy & Earthworks" },
+    foundation: { short: "Foundation", full: "2. Foundation & Waterproofing" },
+    frame: { short: "Structural Frame", full: "3. Monolithic Frame" },
+    envelope: { short: "Envelope / Facade", full: "4. Masonry, Roof & Facade" },
+    mep: { short: "MEP Systems", full: "5. Mechanical, Electrical & Plumbing" },
+    finishing: { short: "Finishing", full: "6. Interior Finishing & Handover" },
+  },
+};
 
 export type OverpayReason =
   | "price"
@@ -20,6 +63,7 @@ export interface EstimateAuditRow {
   name: string;
   unit: string;
   category: EstimateMaterialCategory;
+  stage: ConstructionStageId;
   planQty: number;
   planPrice: number;
   factQty: number;
@@ -48,6 +92,26 @@ export interface AuditCategoryStat {
   overpayCount: number;
 }
 
+export interface AuditStageStat {
+  stage: ConstructionStageId;
+  planTotal: number;
+  factTotal: number;
+  overpayment: number;
+  savings: number;
+  netDiff: number;
+  diffPercent: number;
+  budgetUsedPercent: number;
+  itemsCount: number;
+  overpayCount: number;
+  topOverpayItem: ComputedAuditRow | null;
+}
+
+export interface StageBurnRisk {
+  level: "overpaid" | "burn_risk" | "ok" | "empty";
+  forecastOverpay: number;
+  budgetUsedPercent: number;
+}
+
 export interface EstimateAuditReport {
   rows: ComputedAuditRow[];
   planTotal: number;
@@ -59,6 +123,7 @@ export interface EstimateAuditReport {
   overpayItemsCount: number;
   marketFlaggedCount: number;
   byCategory: AuditCategoryStat[];
+  byStage: AuditStageStat[];
   topOverpayments: ComputedAuditRow[];
 }
 
@@ -104,10 +169,62 @@ export const CATEGORY_LABELS: Record<
   },
 };
 
-/**
- * Indicative Kazakhstan construction market reference prices (KZT, 2026 Astana/Almaty averages)
- * used to highlight inflated unit rates even before contractor invoices are entered.
- */
+export function inferConstructionStage(
+  name: string,
+  category: EstimateMaterialCategory
+): ConstructionStageId {
+  const lower = name.toLowerCase();
+
+  if (
+    category === "earthwork" ||
+    /геодез|котлован|транше|грунт|разбивк|землян|подсыпк/.test(lower)
+  ) {
+    return "geodesy";
+  }
+
+  if (
+    category === "waterproofing" ||
+    /фундамент|ростверк|сва[йя]|подбетон|бетон.*подготов|гидроизол/.test(lower)
+  ) {
+    return "foundation";
+  }
+
+  if (
+    category === "concrete" ||
+    category === "rebar" ||
+    category === "formwork" ||
+    /колонн|пилон|перекрыт|балк|каркас|монолит|прогрев|арматур|опалуб/.test(
+      lower
+    )
+  ) {
+    return "frame";
+  }
+
+  if (
+    category === "masonry" ||
+    /кладк|кирпич|газоблок|фасад|кровл|окн|витраж|утеплен/.test(lower)
+  ) {
+    return "envelope";
+  }
+
+  if (
+    category === "electrical" ||
+    category === "plumbing" ||
+    /кабел|электр|труб|отоплен|вентиляц|водопровод|канализ|щит/.test(lower)
+  ) {
+    return "mep";
+  }
+
+  if (
+    category === "finishing" ||
+    /штукатур|шпакл|стяжк|плитк|покраск|отделк|двер/.test(lower)
+  ) {
+    return "finishing";
+  }
+
+  return "frame";
+}
+
 export function inferKzMarketPrice(
   name: string,
   unit: string,
@@ -148,6 +265,49 @@ export function inferKzMarketPrice(
   return null;
 }
 
+/**
+ * Early-warning Earned Value check DURING an active construction stage:
+ * - If actual spend already exceeds plan -> "overpaid"
+ * - If budget spent % is >15% ahead of physical work completion % -> "burn_risk" with EAC forecast!
+ */
+export function evaluateStageBudgetRisk(
+  stat: AuditStageStat | undefined,
+  physicalProgressPercent: number
+): StageBurnRisk {
+  if (!stat || (stat.planTotal === 0 && stat.factTotal === 0)) {
+    return { level: "empty", forecastOverpay: 0, budgetUsedPercent: 0 };
+  }
+
+  if (stat.overpayment > 100 || stat.factTotal > stat.planTotal) {
+    return {
+      level: "overpaid",
+      forecastOverpay: Math.max(stat.overpayment, stat.factTotal - stat.planTotal),
+      budgetUsedPercent: stat.budgetUsedPercent,
+    };
+  }
+
+  if (
+    physicalProgressPercent >= 10 &&
+    physicalProgressPercent < 100 &&
+    stat.budgetUsedPercent > physicalProgressPercent + 15
+  ) {
+    const projectedFinal = Math.round(
+      stat.factTotal / (physicalProgressPercent / 100)
+    );
+    return {
+      level: "burn_risk",
+      forecastOverpay: Math.max(0, projectedFinal - stat.planTotal),
+      budgetUsedPercent: stat.budgetUsedPercent,
+    };
+  }
+
+  return {
+    level: "ok",
+    forecastOverpay: 0,
+    budgetUsedPercent: stat.budgetUsedPercent,
+  };
+}
+
 function round2(n: number): number {
   return Math.round(n * 100) / 100;
 }
@@ -164,7 +324,6 @@ function findMatchingFactItem(
   factItems: EstimateItem[],
   usedIndices: Set<number>
 ): EstimateItem | null {
-  // 1. Exact code match
   if (planItem.code) {
     const codeNorm = planItem.code.trim().toLowerCase();
     const idx = factItems.findIndex(
@@ -176,7 +335,6 @@ function findMatchingFactItem(
     }
   }
 
-  // 2. Best token overlap match
   const planTokens = new Set(tokenize(planItem.name));
   let bestIdx = -1;
   let bestScore = 0;
@@ -201,6 +359,81 @@ function findMatchingFactItem(
     return factItems[bestIdx];
   }
   return null;
+}
+
+export function normalizeAuditRow(
+  row: Partial<EstimateAuditRow> & { id: string; name: string }
+): EstimateAuditRow {
+  const category = row.category ?? "other";
+  return {
+    id: row.id,
+    code: row.code ?? "",
+    name: row.name,
+    unit: row.unit ?? "шт",
+    category,
+    stage: row.stage ?? inferConstructionStage(row.name, category),
+    planQty: Number(row.planQty) || 0,
+    planPrice: Number(row.planPrice) || 0,
+    factQty: Number(row.factQty) || 0,
+    factPrice: Number(row.factPrice) || 0,
+    marketRefPrice:
+      row.marketRefPrice !== undefined
+        ? row.marketRefPrice
+        : inferKzMarketPrice(row.name, row.unit ?? "", category),
+  };
+}
+
+export function loadSavedAuditState(): {
+  projectName: string;
+  planFileName: string;
+  factFileName: string;
+  rows: EstimateAuditRow[];
+} | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.localStorage.getItem(AUDIT_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as {
+      projectName?: string;
+      planFileName?: string;
+      factFileName?: string;
+      rows?: Array<Partial<EstimateAuditRow> & { id: string; name: string }>;
+    };
+    if (!Array.isArray(parsed.rows)) return null;
+    return {
+      projectName: parsed.projectName || "ЖК «Nomad Residence», Блок А (г. Астана)",
+      planFileName: parsed.planFileName || "",
+      factFileName: parsed.factFileName || "",
+      rows: parsed.rows.map(normalizeAuditRow),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function saveAuditState(state: {
+  projectName: string;
+  planFileName: string;
+  factFileName: string;
+  rows: EstimateAuditRow[];
+}): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(AUDIT_STORAGE_KEY, JSON.stringify(state));
+    window.dispatchEvent(new CustomEvent(AUDIT_CHANGE_EVENT));
+  } catch {
+    // Ignore quota
+  }
+}
+
+export function subscribeAuditState(listener: () => void): () => void {
+  if (typeof window === "undefined") return () => {};
+  window.addEventListener(AUDIT_CHANGE_EVENT, listener);
+  window.addEventListener("storage", listener);
+  return () => {
+    window.removeEventListener(AUDIT_CHANGE_EVENT, listener);
+    window.removeEventListener("storage", listener);
+  };
 }
 
 export function buildAuditRowsFromEstimates(
@@ -238,6 +471,7 @@ export function buildAuditRowsFromEstimates(
       name: item.name,
       unit: item.unit,
       category: item.category,
+      stage: inferConstructionStage(item.name, item.category),
       planQty: round2(planQty),
       planPrice: Math.round(inferredUnitPrice),
       factQty: round2(factQty),
@@ -246,7 +480,6 @@ export function buildAuditRowsFromEstimates(
     };
   });
 
-  // Append any extra unbudgeted items present ONLY in contractor's fact invoice (100% overpayment!)
   factItems.forEach((f, idx) => {
     if (usedFact.has(idx)) return;
     const unitPrice =
@@ -261,6 +494,7 @@ export function buildAuditRowsFromEstimates(
       name: f.name,
       unit: f.unit,
       category: f.category,
+      stage: inferConstructionStage(f.name, f.category),
       planQty: 0,
       planPrice: 0,
       factQty: round2(f.quantity),
@@ -281,8 +515,26 @@ export function computeAuditReport(rows: EstimateAuditRow[]): EstimateAuditRepor
   let marketFlaggedCount = 0;
 
   const catMap = new Map<EstimateMaterialCategory, AuditCategoryStat>();
+  const stageMap = new Map<ConstructionStageId, AuditStageStat>();
 
-  const computedRows: ComputedAuditRow[] = rows.map((row) => {
+  for (const st of STAGE_ORDER) {
+    stageMap.set(st, {
+      stage: st,
+      planTotal: 0,
+      factTotal: 0,
+      overpayment: 0,
+      savings: 0,
+      netDiff: 0,
+      diffPercent: 0,
+      budgetUsedPercent: 0,
+      itemsCount: 0,
+      overpayCount: 0,
+      topOverpayItem: null,
+    });
+  }
+
+  const computedRows: ComputedAuditRow[] = rows.map((rawRow) => {
+    const row = normalizeAuditRow(rawRow);
     const pTotal = Math.round(row.planQty * row.planPrice);
     const fTotal = Math.round(row.factQty * row.factPrice);
     const diffTotal = fTotal - pTotal;
@@ -293,7 +545,6 @@ export function computeAuditReport(rows: EstimateAuditRow[]): EstimateAuditRepor
         ? 100
         : 0;
 
-    // Decompose overpayment into price variance vs volume variance
     const priceOverpay = Math.round(
       Math.max(0, (row.factPrice - row.planPrice) * row.planQty)
     );
@@ -325,6 +576,18 @@ export function computeAuditReport(rows: EstimateAuditRow[]): EstimateAuditRepor
       reason = "market_high";
     }
 
+    const computed: ComputedAuditRow = {
+      ...row,
+      planTotal: pTotal,
+      factTotal: fTotal,
+      diffTotal,
+      diffPercent,
+      priceOverpay,
+      volumeOverpay,
+      marketOverpay,
+      reason,
+    };
+
     planTotal += pTotal;
     factTotal += fTotal;
     if (diffTotal > 0) {
@@ -337,7 +600,8 @@ export function computeAuditReport(rows: EstimateAuditRow[]): EstimateAuditRepor
       marketFlaggedCount += 1;
     }
 
-    const existing = catMap.get(row.category) ?? {
+    // Category aggregation
+    const existingCat = catMap.get(row.category) ?? {
       category: row.category,
       planTotal: 0,
       factTotal: 0,
@@ -346,27 +610,32 @@ export function computeAuditReport(rows: EstimateAuditRow[]): EstimateAuditRepor
       diffPercent: 0,
       overpayCount: 0,
     };
-    existing.planTotal += pTotal;
-    existing.factTotal += fTotal;
+    existingCat.planTotal += pTotal;
+    existingCat.factTotal += fTotal;
     if (diffTotal > 0) {
-      existing.overpayment += diffTotal;
-      existing.overpayCount += 1;
+      existingCat.overpayment += diffTotal;
+      existingCat.overpayCount += 1;
     } else if (diffTotal < 0) {
-      existing.savings += Math.abs(diffTotal);
+      existingCat.savings += Math.abs(diffTotal);
     }
-    catMap.set(row.category, existing);
+    catMap.set(row.category, existingCat);
 
-    return {
-      ...row,
-      planTotal: pTotal,
-      factTotal: fTotal,
-      diffTotal,
-      diffPercent,
-      priceOverpay,
-      volumeOverpay,
-      marketOverpay,
-      reason,
-    };
+    // Stage aggregation
+    const st = stageMap.get(row.stage)!;
+    st.planTotal += pTotal;
+    st.factTotal += fTotal;
+    st.itemsCount += 1;
+    if (diffTotal > 0) {
+      st.overpayment += diffTotal;
+      st.overpayCount += 1;
+      if (!st.topOverpayItem || diffTotal > st.topOverpayItem.diffTotal) {
+        st.topOverpayItem = computed;
+      }
+    } else if (diffTotal < 0) {
+      st.savings += Math.abs(diffTotal);
+    }
+
+    return computed;
   });
 
   const byCategory = Array.from(catMap.values())
@@ -380,6 +649,29 @@ export function computeAuditReport(rows: EstimateAuditRow[]): EstimateAuditRepor
           : 0,
     }))
     .sort((a, b) => b.overpayment - a.overpayment);
+
+  const byStage = STAGE_ORDER.map((stageId) => {
+    const st = stageMap.get(stageId)!;
+    const netDiff = st.factTotal - st.planTotal;
+    const diffPercent =
+      st.planTotal > 0
+        ? round2((netDiff / st.planTotal) * 100)
+        : st.factTotal > 0
+        ? 100
+        : 0;
+    const budgetUsedPercent =
+      st.planTotal > 0
+        ? Math.round((st.factTotal / st.planTotal) * 100)
+        : st.factTotal > 0
+        ? 100
+        : 0;
+    return {
+      ...st,
+      netDiff,
+      diffPercent,
+      budgetUsedPercent,
+    };
+  });
 
   const topOverpayments = [...computedRows]
     .filter((r) => r.diffTotal > 0)
@@ -401,14 +693,11 @@ export function computeAuditReport(rows: EstimateAuditRow[]): EstimateAuditRepor
     overpayItemsCount,
     marketFlaggedCount,
     byCategory,
+    byStage,
     topOverpayments,
   };
 }
 
-/**
- * Realistic Kazakhstan monolithic project demo case with clear price & volume overpayments
- * so leadership can see how the Overpayment Audit Report works in 1 click.
- */
 export function createSampleOverpaymentDemo(): {
   projectName: string;
   planFileName: string;
@@ -421,11 +710,25 @@ export function createSampleOverpaymentDemo(): {
     factFileName: "АВР_Подрядчика_Декабрь_2026_Факт.xlsx",
     rows: [
       {
+        id: "demo-6",
+        code: "ЭСН РК 8.04-01-001",
+        name: "Разработка грунта котлована и обратная засыпка",
+        unit: "м3",
+        category: "earthwork",
+        stage: "geodesy",
+        planQty: 1450,
+        planPrice: 3200,
+        factQty: 1410,
+        factPrice: 3200,
+        marketRefPrice: 3400,
+      },
+      {
         id: "demo-1",
         code: "ЭСН РК 8.04-01-006",
         name: "Бетон товарный B25 W6 F150 (фундаментная плита)",
         unit: "м3",
         category: "concrete",
+        stage: "foundation",
         planQty: 215,
         planPrice: 54800,
         factQty: 237,
@@ -433,11 +736,25 @@ export function createSampleOverpaymentDemo(): {
         marketRefPrice: 54000,
       },
       {
+        id: "demo-5",
+        code: "ЭСН РК 8.04-01-045",
+        name: "Гидроизоляция оклеечная Техноэласт ЭПП (2 слоя)",
+        unit: "м2",
+        category: "waterproofing",
+        stage: "foundation",
+        planQty: 620,
+        planPrice: 6900,
+        factQty: 620,
+        factPrice: 6750,
+        marketRefPrice: 7000,
+      },
+      {
         id: "demo-2",
         code: "ЭСН РК 8.04-01-012",
         name: "Бетон B30 F150 (монолитные колонны и пилоны)",
         unit: "м3",
         category: "concrete",
+        stage: "frame",
         planQty: 89,
         planPrice: 61200,
         factQty: 92,
@@ -450,6 +767,7 @@ export function createSampleOverpaymentDemo(): {
         name: "Арматура горячекатаная А500С Ø12–25 мм (СТ РК ГОСТ 34028)",
         unit: "т",
         category: "rebar",
+        stage: "frame",
         planQty: 34.6,
         planPrice: 485000,
         factQty: 38.4,
@@ -462,6 +780,7 @@ export function createSampleOverpaymentDemo(): {
         name: "Установка и аренда щитовой опалубки фундаментов и колонн",
         unit: "м2",
         category: "formwork",
+        stage: "frame",
         planQty: 1120,
         planPrice: 7400,
         factQty: 1290,
@@ -469,35 +788,12 @@ export function createSampleOverpaymentDemo(): {
         marketRefPrice: 7500,
       },
       {
-        id: "demo-5",
-        code: "ЭСН РК 8.04-01-045",
-        name: "Гидроизоляция оклеечная Техноэласт ЭПП (2 слоя)",
-        unit: "м2",
-        category: "waterproofing",
-        planQty: 620,
-        planPrice: 6900,
-        factQty: 620,
-        factPrice: 6750,
-        marketRefPrice: 7000,
-      },
-      {
-        id: "demo-6",
-        code: "ЭСН РК 8.04-01-001",
-        name: "Разработка грунта котлована и обратная засыпка",
-        unit: "м3",
-        category: "earthwork",
-        planQty: 1450,
-        planPrice: 3200,
-        factQty: 1410,
-        factPrice: 3200,
-        marketRefPrice: 3400,
-      },
-      {
         id: "demo-7",
         code: "ДОП-01",
         name: "Дополнительный прогрев бетона и добавки (не предусмотрено сметой)",
         unit: "м3",
         category: "concrete",
+        stage: "frame",
         planQty: 0,
         planPrice: 0,
         factQty: 89,
@@ -567,50 +863,33 @@ function reasonText(reason: OverpayReason, language: AppLanguage): string {
   }
 }
 
-/**
- * Generates an official structured Markdown Overpayment Audit Report
- * suitable for Word (.docx) export OR direct opening in AI Studio A4 / PDF.
- */
 export function buildAuditMarkdownReport(
   report: EstimateAuditReport,
   meta: {
     projectName: string;
     planFileName?: string;
     factFileName?: string;
+    stageLabel?: string;
   },
   language: AppLanguage
 ): string {
-  const catLabels = CATEGORY_LABELS[language];
+  const stageLabels = STAGE_LABELS[language];
   const dateStr = new Date().toLocaleDateString(
     language === "en" ? "en-GB" : "ru-RU"
   );
 
   const title =
     language === "kz"
-      ? "# СМЕТА БОЙЫНША АРТЫҚ ТӨЛЕМДЕР МЕН АУЫТҚУЛАР АУДИТІНІҢ ЕСЕБІ"
+      ? "# КЕЗЕҢДІК СМЕТА АУДИТІ ЖӘНЕ АРТЫҚ ТӨЛЕМДЕР ЕСЕБІ"
       : language === "en"
-      ? "# CONSTRUCTION ESTIMATE OVERPAYMENT & VARIANCE AUDIT REPORT"
-      : "# ОТЧЁТ ПО АУДИТУ СМЕТЫ И ВЫЯВЛЕННЫМ ПЕРЕПЛАТАМ";
+      ? "# STAGE-BY-STAGE ESTIMATE OVERPAYMENT AUDIT REPORT"
+      : "# ПОЭТАПНЫЙ ОТЧЁТ ПО АУДИТУ СМЕТЫ И ВЫЯВЛЕННЫМ ПЕРЕПЛАТАМ";
 
-  const headerIntro =
-    language === "kz"
-      ? `**Объект:** ${meta.projectName} | **Күні:** ${dateStr}${
-          meta.planFileName ? ` | **Смета (Жоспар):** ${meta.planFileName}` : ""
-        }${meta.factFileName ? ` | **Факт / АВР:** ${meta.factFileName}` : ""}`
-      : language === "en"
-      ? `**Project:** ${meta.projectName} | **Date:** ${dateStr}${
-          meta.planFileName ? ` | **Estimate (Plan):** ${meta.planFileName}` : ""
-        }${meta.factFileName ? ` | **Actual / Invoice:** ${meta.factFileName}` : ""}`
-      : `**Объект строительства:** ${meta.projectName} | **Дата проверки:** ${dateStr}${
-          meta.planFileName ? ` | **Смета (План):** ${meta.planFileName}` : ""
-        }${meta.factFileName ? ` | **Факт / АВР:** ${meta.factFileName}` : ""}`;
-
-  const summaryHeading =
-    language === "kz"
-      ? "## 1. Қаржылық қорытынды (Смета vs Факт)"
-      : language === "en"
-      ? "## 1. Financial Summary (Estimate vs Actual)"
-      : "## 1. Финансовая сводка (По смете vs Факт)";
+  const headerIntro = `**Объект строительства:** ${meta.projectName}${
+    meta.stageLabel ? ` | **Этап:** ${meta.stageLabel}` : ""
+  } | **Дата проверки:** ${dateStr}${
+    meta.planFileName ? ` | **Смета (План):** ${meta.planFileName}` : ""
+  }${meta.factFileName ? ` | **Факт / АВР:** ${meta.factFileName}` : ""}`;
 
   const summaryBullets = [
     `- **Итого по утверждённой смете (План):** ${fmtKzt(report.planTotal)} ₸`,
@@ -624,40 +903,28 @@ export function buildAuditMarkdownReport(
     }${report.netDiffPercent}%)`,
   ].join("\n");
 
-  const whereHeading =
-    language === "kz"
-      ? "## 2. Қай бөлімдерде артық төлем анықталды"
-      : language === "en"
-      ? "## 2. Where Overpayments Occur (By Category)"
-      : "## 2. Где именно выявлены переплаты (разбивка по категориям)";
-
-  const catTable = [
-    "| Категория работ / материалов | По смете (₸) | Факт (₸) | Переплата (₸) | Отклонение |",
+  const stageTable = [
+    "| Этап строительства | По смете (₸) | Факт сейчас (₸) | Переплата (₸) | Освоение бюджета |",
     "| --- | --- | --- | --- | --- |",
-    ...report.byCategory
-      .filter((c) => c.overpayment > 0 || c.planTotal > 0)
+    ...report.byStage
+      .filter((s) => s.itemsCount > 0)
       .map(
-        (c) =>
-          `| ${catLabels[c.category]} | ${fmtKzt(c.planTotal)} | ${fmtKzt(
-            c.factTotal
-          )} | ${c.overpayment > 0 ? `+${fmtKzt(c.overpayment)}` : "0"} | ${
-            c.diffPercent > 0 ? `+${c.diffPercent}%` : `${c.diffPercent}%`
-          } |`
+        (s) =>
+          `| ${stageLabels[s.stage].full} | ${fmtKzt(s.planTotal)} | ${fmtKzt(
+            s.factTotal
+          )} | ${s.overpayment > 0 ? `+${fmtKzt(s.overpayment)}` : "0"} | ${
+            s.budgetUsedPercent
+          }% |`
       ),
   ].join("\n");
 
-  const detailHeading =
-    language === "kz"
-      ? "## 3. Позициялар бойынша салыстырмалы ведомость"
-      : language === "en"
-      ? "## 3. Line-by-Line Overpayment Register"
-      : "## 3. Попозиционная ведомость переплат (Смета vs Факт)";
-
   const detailTable = [
-    "| Позиция (Шифр / Наименование) | По смете | Факт | Переплата (₸) | Причина |",
+    "| Этап / Позиция | По смете | Факт | Переплата (₸) | Причина |",
     "| --- | --- | --- | --- | --- |",
     ...report.rows.map((r) => {
-      const label = `${r.code ? `[${r.code}] ` : ""}${r.name.replace(/\|/g, "/")}`;
+      const label = `**${stageLabels[r.stage].short}:** ${
+        r.code ? `[${r.code}] ` : ""
+      }${r.name.replace(/\|/g, "/")}`;
       const planStr = `${fmtNum(r.planQty)} ${r.unit} × ${fmtKzt(r.planPrice)} = ${fmtKzt(r.planTotal)} ₸`;
       const factStr = `${fmtNum(r.factQty)} ${r.unit} × ${fmtKzt(r.factPrice)} = ${fmtKzt(r.factTotal)} ₸`;
       const diffStr =
@@ -673,58 +940,51 @@ export function buildAuditMarkdownReport(
     }),
   ].join("\n");
 
-  const recHeading =
-    language === "kz"
-      ? "## 4. Тапсырыс беруші мен ӨТБ-ға ұсыныстар"
-      : language === "en"
-      ? "## 4. Recommendations for Project Management & Cost Control"
-      : "## 4. Рекомендации для руководителя проекта и службы ПТО";
-
   const top3 = report.topOverpayments.slice(0, 3);
   const recBullets =
     top3.length > 0
       ? [
           ...top3.map(
             (r, i) =>
-              `${i + 1}. **${r.name}:** запросить у подрядчика первичные накладные/счета-фактуры и исполнительные схемы для обоснования переплаты **+${fmtKzt(
+              `${i + 1}. **${stageLabels[r.stage].short} — ${
+                r.name
+              }:** остановить подписание АВР до обоснования переплаты **+${fmtKzt(
                 r.diffTotal
               )} ₸** (${reasonText(r.reason, language)}).`
           ),
           `${
             top3.length + 1
-          }. Не подписывать Форму № 2В (АВР) и Справку № 3КС на сумму выявленного превышения **${fmtKzt(
+          }. Заблокировать переплату **${fmtKzt(
             report.overpaymentTotal
-          )} ₸** до утверждения дополнительного соглашения или корректировки расценок.`,
+          )} ₸** на текущем этапе до сверки с накладными БСУ/поставщиков и исполнительными схемами.`,
         ].join("\n")
-      : "- Существенных переплат относительно утверждённой сметы не выявлено. Объёмы и расценки соответствуют договорной смете.";
+      : "- На текущих этапах переплат относительно утверждённой сметы не выявлено.";
 
   return [
     title,
     headerIntro,
-    summaryHeading,
+    "## 1. Финансовая сводка (По смете vs Факт)",
     summaryBullets,
-    whereHeading,
-    catTable,
-    detailHeading,
+    "## 2. Поэтапный контроль бюджета (во время выполнения работ)",
+    stageTable,
+    "## 3. Попозиционная ведомость переплат",
     detailTable,
-    recHeading,
+    "## 4. Меры оперативного реагирования для руководителя и ПТО",
     recBullets,
   ].join("\n\n");
 }
 
-/**
- * Exports a genuine 2-sheet Excel (.xlsx) Overpayment Audit Workbook.
- */
 export function exportAuditToExcel(
   report: EstimateAuditReport,
   projectName: string,
   language: AppLanguage
 ): void {
   const catLabels = CATEGORY_LABELS[language];
+  const stageLabels = STAGE_LABELS[language];
   const wb = XLSX.utils.book_new();
 
   const summaryRows = [
-    ["ОТЧЁТ ПО ПЕРЕПЛАТАМ И АУДИТУ СМЕТЫ (aBRIGADA ЭДО РК)"],
+    ["ПОЭТАПНЫЙ ОТЧЁТ ПО ПЕРЕПЛАТАМ И АУДИТУ СМЕТЫ (aBRIGADA ЭДО РК)"],
     ["Объект", projectName],
     ["Дата формирования", new Date().toLocaleDateString("ru-RU")],
     [],
@@ -743,20 +1003,29 @@ export function exportAuditToExcel(
       `${report.netDiffPercent}%`,
     ],
     [],
-    ["Категория", "По смете (₸)", "Факт (₸)", "Переплата (₸)", "Отклонение (%)"],
-    ...report.byCategory.map((c) => [
-      catLabels[c.category],
-      c.planTotal,
-      c.factTotal,
-      c.overpayment,
-      c.diffPercent,
-    ]),
+    [
+      "Этап строительства",
+      "По смете (₸)",
+      "Факт (₸)",
+      "Переплата (₸)",
+      "Освоение бюджета (%)",
+    ],
+    ...report.byStage
+      .filter((s) => s.itemsCount > 0)
+      .map((s) => [
+        stageLabels[s.stage].full,
+        s.planTotal,
+        s.factTotal,
+        s.overpayment,
+        s.budgetUsedPercent,
+      ]),
   ];
   const wsSummary = XLSX.utils.aoa_to_sheet(summaryRows);
-  XLSX.utils.book_append_sheet(wb, wsSummary, "Сводка переплат");
+  XLSX.utils.book_append_sheet(wb, wsSummary, "Сводка по этапам");
 
   const detailRows = [
     [
+      "Этап строительства",
       "Шифр",
       "Наименование работ / материалов",
       "Категория",
@@ -773,6 +1042,7 @@ export function exportAuditToExcel(
       "Причина",
     ],
     ...report.rows.map((r) => [
+      stageLabels[r.stage].full,
       r.code,
       r.name,
       catLabels[r.category],
@@ -793,5 +1063,5 @@ export function exportAuditToExcel(
   XLSX.utils.book_append_sheet(wb, wsDetail, "Детализация Смета-Факт");
 
   const dateTag = new Date().toISOString().slice(0, 10);
-  XLSX.writeFile(wb, `Audit_Pereplat_${dateTag}.xlsx`);
+  XLSX.writeFile(wb, `Audit_Etapov_Pereplat_${dateTag}.xlsx`);
 }

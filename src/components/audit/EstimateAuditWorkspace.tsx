@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import {
   AppLanguage,
+  ConstructionStageId,
   EstimateMaterialCategory,
   UploadedEstimateDoc,
 } from "@/types/document";
@@ -33,15 +34,18 @@ import {
   CATEGORY_LABELS,
   EstimateAuditRow,
   OverpayReason,
+  STAGE_LABELS,
+  STAGE_ORDER,
   buildAuditMarkdownReport,
   buildAuditRowsFromEstimates,
   computeAuditReport,
   createSampleOverpaymentDemo,
   exportAuditToExcel,
+  loadSavedAuditState,
+  saveAuditState,
 } from "@/lib/estimateAudit";
 import { exportMarkdownToWordDocx } from "@/lib/wordExport";
 
-const AUDIT_STORAGE_KEY = "abrigada_estimate_audit_v1";
 const STUDIO_STORAGE_KEY = "abrigada_ai_studio_v1";
 
 type AuditFilter = "all" | "overpay" | "price" | "volume" | "market" | "ok";
@@ -270,6 +274,7 @@ export function EstimateAuditWorkspace() {
   const router = useRouter();
   const tr = COPY[language];
   const catLabels = CATEGORY_LABELS[language];
+  const stageLabels = STAGE_LABELS[language];
 
   const planInputRef = useRef<HTMLInputElement>(null);
   const factInputRef = useRef<HTMLInputElement>(null);
@@ -284,37 +289,37 @@ export function EstimateAuditWorkspace() {
   const [factFileName, setFactFileName] = useState("");
   const [planDocRef, setPlanDocRef] = useState<UploadedEstimateDoc | null>(null);
   const [rows, setRows] = useState<EstimateAuditRow[]>([]);
+  const [stageFilter, setStageFilter] = useState<ConstructionStageId | "all">(
+    "all"
+  );
   const [filter, setFilter] = useState<AuditFilter>("all");
   const [parsing, setParsing] = useState(false);
   const [exportingWord, setExportingWord] = useState(false);
 
-  // Hydrate saved audit state & shared estimates
+  // Hydrate saved audit state, URL ?stage= filter & shared estimates
   useEffect(() => {
     setSavedEstimates(loadEstimateDocs());
     const unsub = subscribeEstimateDocs(setSavedEstimates);
 
     try {
-      const raw = window.localStorage.getItem(AUDIT_STORAGE_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw) as {
-          projectName?: string;
-          planFileName?: string;
-          factFileName?: string;
-          rows?: EstimateAuditRow[];
-        };
-        if (parsed.projectName) setProjectName(parsed.projectName);
-        if (parsed.planFileName) setPlanFileName(parsed.planFileName);
-        if (parsed.factFileName) setFactFileName(parsed.factFileName);
-        if (Array.isArray(parsed.rows) && parsed.rows.length > 0) {
-          setRows(parsed.rows);
-          return unsub;
-        }
+      const params = new URLSearchParams(window.location.search);
+      const qStage = params.get("stage") as ConstructionStageId | null;
+      if (qStage && STAGE_ORDER.includes(qStage)) {
+        setStageFilter(qStage);
       }
     } catch {
-      // Ignore storage error
+      // Ignore URL parse error
     }
 
-    // If user already uploaded an estimate in another module, auto-populate it!
+    const saved = loadSavedAuditState();
+    if (saved && saved.rows.length > 0) {
+      setProjectName(saved.projectName);
+      setPlanFileName(saved.planFileName);
+      setFactFileName(saved.factFileName);
+      setRows(saved.rows);
+      return unsub;
+    }
+
     const existing = loadEstimateDocs();
     if (existing.length > 0) {
       const first = existing[0];
@@ -327,17 +332,24 @@ export function EstimateAuditWorkspace() {
   }, []);
 
   useEffect(() => {
-    try {
-      window.localStorage.setItem(
-        AUDIT_STORAGE_KEY,
-        JSON.stringify({ projectName, planFileName, factFileName, rows })
-      );
-    } catch {
-      // Ignore quota
-    }
+    saveAuditState({ projectName, planFileName, factFileName, rows });
   }, [projectName, planFileName, factFileName, rows]);
 
-  const report = useMemo(() => computeAuditReport(rows), [rows]);
+  const fullReport = useMemo(() => computeAuditReport(rows), [rows]);
+
+  const activeStageRows = useMemo(
+    () =>
+      stageFilter === "all"
+        ? rows
+        : rows.filter((r) => r.stage === stageFilter),
+    [rows, stageFilter]
+  );
+
+  const report = useMemo(
+    () =>
+      stageFilter === "all" ? fullReport : computeAuditReport(activeStageRows),
+    [activeStageRows, fullReport, stageFilter]
+  );
 
   const filteredRows = useMemo(() => {
     return report.rows.filter((r) => {
@@ -437,6 +449,7 @@ export function EstimateAuditWorkspace() {
         name: "Новая позиция работ / материала",
         unit: "м3",
         category: "concrete",
+        stage: stageFilter === "all" ? "frame" : stageFilter,
         planQty: 10,
         planPrice: 54000,
         factQty: 10,
@@ -456,7 +469,13 @@ export function EstimateAuditWorkspace() {
     try {
       const md = buildAuditMarkdownReport(
         report,
-        { projectName, planFileName, factFileName },
+        {
+          projectName,
+          planFileName,
+          factFileName,
+          stageLabel:
+            stageFilter === "all" ? undefined : stageLabels[stageFilter].full,
+        },
         language
       );
       await exportMarkdownToWordDocx({
@@ -473,7 +492,13 @@ export function EstimateAuditWorkspace() {
     if (rows.length === 0) return;
     const md = buildAuditMarkdownReport(
       report,
-      { projectName, planFileName, factFileName },
+      {
+        projectName,
+        planFileName,
+        factFileName,
+        stageLabel:
+          stageFilter === "all" ? undefined : stageLabels[stageFilter].full,
+      },
       language
     );
     try {
@@ -691,6 +716,122 @@ export function EstimateAuditWorkspace() {
               )}
             </div>
           )}
+
+          {/* 6-STAGE REAL-TIME BUDGET CONTROL STRIP */}
+          <div className="bg-white rounded-xl border border-graphite-200 p-4 shadow-sm space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-xs font-bold uppercase tracking-wider text-navy-950">
+                  {language === "kz"
+                    ? "Құрылыс кезеңдері бойынша нақты уақыттағы бақылау (жұмыс барысында)"
+                    : language === "en"
+                    ? "Real-Time Stage-by-Stage Budget Control (Catch Overpayments Mid-Stage)"
+                    : "Поэтапный контроль бюджета во время работ (выявление переплат до конца этапа)"}
+                </h2>
+                <p className="text-[11px] text-graphite-500 mt-0.5">
+                  {language === "kz"
+                    ? "Кез келген кезеңді басыңыз — нақты сол кезеңдегі артық төлемдерді тексеріңіз"
+                    : language === "en"
+                    ? "Click any construction stage to inspect its live budget and stop overpayments before signing AVR"
+                    : "Нажмите на любой этап строительства, чтобы сразу проверить его бюджет и остановить переплату до подписания АВР"}
+                </p>
+              </div>
+              {stageFilter !== "all" && (
+                <button
+                  type="button"
+                  onClick={() => setStageFilter("all")}
+                  className="px-2.5 py-1 rounded-lg bg-navy-50 text-navy-900 border border-navy-200 text-xs font-semibold hover:bg-navy-100"
+                >
+                  {language === "kz"
+                    ? "Барлық кезеңдер"
+                    : language === "en"
+                    ? "Show All Stages"
+                    : "Показать все этапы"}
+                </button>
+              )}
+            </div>
+
+            <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-2.5">
+              {fullReport.byStage.map((st, idx) => {
+                const selected = stageFilter === st.stage;
+                const hasOverpay = st.overpayment > 100;
+                const hasItems = st.itemsCount > 0;
+                const usedClamped = Math.min(100, st.budgetUsedPercent);
+
+                return (
+                  <button
+                    key={st.stage}
+                    type="button"
+                    onClick={() =>
+                      setStageFilter((prev) =>
+                        prev === st.stage ? "all" : st.stage
+                      )
+                    }
+                    className={`text-left rounded-xl border p-2.5 transition-all ${
+                      selected
+                        ? "border-navy-900 bg-navy-50 ring-2 ring-navy-900/15"
+                        : hasOverpay
+                        ? "border-red-300 bg-red-50/50 hover:border-red-400"
+                        : hasItems
+                        ? "border-emerald-200 bg-emerald-50/30 hover:border-emerald-300"
+                        : "border-graphite-200 bg-graphite-50/50 opacity-70 hover:opacity-100"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-1 text-[10px]">
+                      <span className="font-bold uppercase text-graphite-500">
+                        {language === "en" ? `Stage ${idx + 1}` : `Этап ${idx + 1}`}
+                      </span>
+                      {hasOverpay ? (
+                        <span className="px-1.5 py-0.5 rounded bg-red-600 text-white font-bold text-[9.5px]">
+                          +{st.diffPercent}%
+                        </span>
+                      ) : hasItems ? (
+                        <span className="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 font-bold text-[9.5px]">
+                          OK
+                        </span>
+                      ) : (
+                        <span className="text-graphite-400">—</span>
+                      )}
+                    </div>
+
+                    <div className="text-xs font-bold text-navy-950 truncate mt-0.5">
+                      {stageLabels[st.stage].short}
+                    </div>
+
+                    {hasItems ? (
+                      <>
+                        <div
+                          className={`mt-1.5 text-[11px] font-mono font-extrabold ${
+                            hasOverpay ? "text-red-700" : "text-emerald-700"
+                          }`}
+                        >
+                          {hasOverpay
+                            ? `+${fmtKzt(st.overpayment)} ₸`
+                            : `${fmtKzt(st.factTotal)} ₸`}
+                        </div>
+                        <div className="w-full h-1.5 rounded-full bg-graphite-200 mt-1 overflow-hidden">
+                          <div
+                            className={`h-full rounded-full ${
+                              hasOverpay ? "bg-red-600" : "bg-emerald-500"
+                            }`}
+                            style={{ width: `${usedClamped}%` }}
+                          />
+                        </div>
+                        <div className="mt-1 flex items-center justify-between text-[9.5px] text-graphite-500 font-mono">
+                          <span>План: {fmtKzt(st.planTotal)}</span>
+                          <span>{st.budgetUsedPercent}%</span>
+                        </div>
+                      </>
+                    ) : (
+                      <div className="mt-2 text-[10.5px] text-graphite-400">
+                        {language === "en" ? "No items yet" : "Нет позиций"}
+                      </div>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
 
           {/* 4 Executive KPI Cards */}
           <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
@@ -979,6 +1120,21 @@ export function EstimateAuditWorkspace() {
                                 {row.code}
                               </span>
                             )}
+                            <select
+                              value={row.stage}
+                              onChange={(e) =>
+                                updateRow(row.id, {
+                                  stage: e.target.value as ConstructionStageId,
+                                })
+                              }
+                              className="bg-navy-50 text-navy-900 rounded px-1 py-0.5 text-[10px] font-semibold focus:outline-none"
+                            >
+                              {STAGE_ORDER.map((stId) => (
+                                <option key={stId} value={stId}>
+                                  {stageLabels[stId].short}
+                                </option>
+                              ))}
+                            </select>
                             <select
                               value={row.category}
                               onChange={(e) =>

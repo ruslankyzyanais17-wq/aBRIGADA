@@ -4,6 +4,8 @@ import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
   AlertOctagon,
+  AlertTriangle,
+  ArrowUpRight,
   Building2,
   Calendar,
   CheckCircle2,
@@ -18,6 +20,7 @@ import {
   Pencil,
   Plus,
   RotateCcw,
+  Scale,
   User,
 } from "lucide-react";
 import {
@@ -40,7 +43,27 @@ import {
   NEW_MODULES_I18N,
 } from "@/lib/i18n/newModulesTranslations";
 import { formatRuDate } from "@/lib/utils";
+import { loadEstimateDocs, subscribeEstimateDocs } from "@/lib/estimateStore";
+import {
+  AuditStageStat,
+  buildAuditRowsFromEstimates,
+  computeAuditReport,
+  evaluateStageBudgetRisk,
+  loadSavedAuditState,
+  subscribeAuditState,
+} from "@/lib/estimateAudit";
 import { TaskModal } from "./TaskModal";
+
+function formatShortKzt(amount: number): string {
+  const abs = Math.abs(amount);
+  if (abs >= 1_000_000) {
+    return `${(amount / 1_000_000).toFixed(1).replace(".", ",")} млн ₸`;
+  }
+  if (abs >= 1_000) {
+    return `${Math.round(amount / 1_000)} тыс ₸`;
+  }
+  return `${Math.round(amount)} ₸`;
+}
 
 const TRACKER_LOCAL_STORAGE_KEY = "abrigada_tracker_tasks_v1";
 
@@ -91,6 +114,45 @@ export function ConstructionTracker() {
   const [stageFilter, setStageFilter] = useState<ConstructionStageId | "all">(
     "all"
   );
+  const [stageAuditMap, setStageAuditMap] = useState<
+    Partial<Record<ConstructionStageId, AuditStageStat>>
+  >({});
+
+  // Live sync stage budgets from Estimate Audit (/audit) or uploaded estimates
+  useEffect(() => {
+    const syncAudit = () => {
+      const saved = loadSavedAuditState();
+      if (saved && saved.rows.length > 0) {
+        const rep = computeAuditReport(saved.rows);
+        const map: Partial<Record<ConstructionStageId, AuditStageStat>> = {};
+        rep.byStage.forEach((s) => {
+          map[s.stage] = s;
+        });
+        setStageAuditMap(map);
+        return;
+      }
+
+      const docs = loadEstimateDocs();
+      if (docs.length > 0) {
+        const rep = computeAuditReport(buildAuditRowsFromEstimates(docs[0]));
+        const map: Partial<Record<ConstructionStageId, AuditStageStat>> = {};
+        rep.byStage.forEach((s) => {
+          map[s.stage] = s;
+        });
+        setStageAuditMap(map);
+      } else {
+        setStageAuditMap({});
+      }
+    };
+
+    syncAudit();
+    const unsubAudit = subscribeAuditState(syncAudit);
+    const unsubDocs = subscribeEstimateDocs(syncAudit);
+    return () => {
+      unsubAudit();
+      unsubDocs();
+    };
+  }, []);
 
   // Drag & Drop State
   const [draggingTaskId, setDraggingTaskId] = useState<string | null>(null);
@@ -593,7 +655,7 @@ export function ConstructionTracker() {
         </div>
       </div>
 
-      {/* 6-STAGE PIPELINE */}
+      {/* 6-STAGE PIPELINE + LIVE MID-STAGE OVERPAYMENT CONTROL */}
       <div className="bg-white rounded-2xl border border-graphite-200 p-4 shadow-sm space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
@@ -603,34 +665,131 @@ export function ConstructionTracker() {
             <p className="text-xs text-graphite-500">{tr.pipelineSubtitle}</p>
           </div>
 
-          {stageFilter !== "all" && (
-            <button
-              type="button"
-              onClick={() => setStageFilter("all")}
-              className="px-2.5 py-1 rounded-lg bg-navy-50 text-navy-900 border border-navy-200 text-xs font-semibold hover:bg-navy-100"
+          <div className="flex flex-wrap items-center gap-2">
+            <Link
+              href={
+                stageFilter === "all" ? "/audit" : `/audit?stage=${stageFilter}`
+              }
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-red-50 text-red-800 border border-red-200 text-xs font-semibold hover:bg-red-100 transition-colors"
             >
-              {tr.showAllStages}
-            </button>
-          )}
+              <Scale className="w-3.5 h-3.5 text-red-600" />
+              <span>
+                {language === "kz"
+                  ? "Кезеңдік артық төлем аудиті"
+                  : language === "en"
+                  ? "Stage Overpayment Audit"
+                  : "Аудит переплат по этапам"}
+              </span>
+              <ArrowUpRight className="w-3 h-3" />
+            </Link>
+
+            {stageFilter !== "all" && (
+              <button
+                type="button"
+                onClick={() => setStageFilter("all")}
+                className="px-2.5 py-1 rounded-lg bg-navy-50 text-navy-900 border border-navy-200 text-xs font-semibold hover:bg-navy-100"
+              >
+                {tr.showAllStages}
+              </button>
+            )}
+          </div>
         </div>
+
+        {/* Live Early-Warning Alert Banner for Mid-Stage Overpayments */}
+        {(() => {
+          const alerts = stageStats
+            .map((st) => {
+              const bud = stageAuditMap[st.id];
+              const risk = evaluateStageBudgetRisk(bud, st.progress);
+              return { st, bud, risk };
+            })
+            .filter(
+              (x) => x.risk.level === "overpaid" || x.risk.level === "burn_risk"
+            );
+
+          if (alerts.length === 0) return null;
+
+          return (
+            <div className="rounded-xl bg-red-50/90 border border-red-200 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+              <div className="flex items-start gap-2.5 min-w-0">
+                <AlertTriangle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+                <div className="text-xs text-red-900 space-y-1">
+                  <div className="font-bold">
+                    {language === "kz"
+                      ? "Назар аударыңыз: ағымдағы кезеңдерде сметадан ауытқу анықталды!"
+                      : language === "en"
+                      ? "Early Warning: Active construction stages are exceeding estimate budget!"
+                      : "Раннее предупреждение: выявлены переплаты прямо во время текущих этапов!"}
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {alerts.map(({ st, bud, risk }) => (
+                      <Link
+                        key={st.id}
+                        href={`/audit?stage=${st.id}`}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white border border-red-200 text-[11px] font-semibold text-red-800 hover:bg-red-100 transition-colors"
+                      >
+                        <span>
+                          {st.shortLabel} ({st.progress}%):
+                        </span>
+                        <span className="font-mono font-extrabold text-red-700">
+                          {risk.level === "overpaid" && bud
+                            ? `+${formatShortKzt(bud.overpayment)}`
+                            : `траты ${risk.budgetUsedPercent}% (прогноз +${formatShortKzt(
+                                risk.forecastOverpay
+                              )})`}
+                        </span>
+                        <ArrowUpRight className="w-3 h-3" />
+                      </Link>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              <Link
+                href={`/audit?stage=${alerts[0].st.id}`}
+                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-semibold shrink-0 transition-colors"
+              >
+                <span>
+                  {language === "kz"
+                    ? "Тексеру"
+                    : language === "en"
+                    ? "Inspect Stage"
+                    : "Открыть разбор"}
+                </span>
+                <ArrowUpRight className="w-3.5 h-3.5" />
+              </Link>
+            </div>
+          );
+        })()}
 
         <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-2.5">
           {stageStats.map((st) => {
             const isSelected = stageFilter === st.id;
             const isCurrent = currentActiveStage?.id === st.id;
+            const bud = stageAuditMap[st.id];
+            const risk = evaluateStageBudgetRisk(bud, st.progress);
 
             return (
-              <button
+              <div
                 key={st.id}
-                type="button"
+                role="button"
+                tabIndex={0}
                 onClick={() =>
                   setStageFilter((prev) => (prev === st.id ? "all" : st.id))
                 }
-                className={`text-left rounded-xl border p-3 transition-all ${
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    setStageFilter((prev) => (prev === st.id ? "all" : st.id));
+                  }
+                }}
+                className={`text-left rounded-xl border p-3 transition-all cursor-pointer flex flex-col justify-between ${
                   isSelected
                     ? "border-navy-900 bg-navy-50 ring-2 ring-navy-900/15"
-                    : st.blockedCount > 0
+                    : risk.level === "overpaid" || st.blockedCount > 0
                     ? "border-red-300 bg-red-50/40 hover:border-red-400"
+                    : risk.level === "burn_risk"
+                    ? "border-amber-300 bg-amber-50/40 hover:border-amber-400"
                     : st.isDone
                     ? "border-emerald-200 bg-emerald-50/40 hover:border-emerald-300"
                     : isCurrent
@@ -638,50 +797,87 @@ export function ConstructionTracker() {
                     : "border-graphite-200 bg-white hover:border-navy-300"
                 }`}
               >
-                <div className="flex items-center justify-between gap-1 mb-1">
-                  <span className="text-[10px] font-bold uppercase tracking-wider text-graphite-500">
-                    {tr.stagePrefix} {st.order}
-                  </span>
-                  {st.blockedCount > 0 ? (
-                    <span className="inline-flex items-center gap-0.5 text-[10px] font-bold text-red-700">
-                      <PauseCircle className="w-3 h-3" />
-                      {tr.stopTag}
+                <div>
+                  <div className="flex items-center justify-between gap-1 mb-1">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-graphite-500">
+                      {tr.stagePrefix} {st.order}
                     </span>
-                  ) : st.isDone ? (
-                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-                  ) : isCurrent ? (
-                    <span className="text-[10px] font-bold text-sky-700">
-                      {tr.nowTag}
+                    {st.blockedCount > 0 ? (
+                      <span className="inline-flex items-center gap-0.5 text-[10px] font-bold text-red-700">
+                        <PauseCircle className="w-3 h-3" />
+                        {tr.stopTag}
+                      </span>
+                    ) : st.isDone ? (
+                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                    ) : isCurrent ? (
+                      <span className="text-[10px] font-bold text-sky-700">
+                        {tr.nowTag}
+                      </span>
+                    ) : null}
+                  </div>
+
+                  <div className="text-xs font-bold text-navy-950 truncate">
+                    {st.shortLabel}
+                  </div>
+
+                  <div className="mt-2 flex items-center justify-between text-[11px]">
+                    <span className="text-graphite-500">
+                      {st.count} {tr.tasksUnit}
                     </span>
-                  ) : null}
+                    <span className="font-mono font-bold text-navy-900">
+                      {st.progress}%
+                    </span>
+                  </div>
+
+                  <div className="w-full h-1.5 rounded-full bg-graphite-200 mt-1 overflow-hidden">
+                    <div
+                      className={`h-full rounded-full transition-all ${
+                        st.blockedCount > 0
+                          ? "bg-red-500"
+                          : st.isDone
+                          ? "bg-emerald-500"
+                          : "bg-navy-800"
+                      }`}
+                      style={{ width: `${st.progress}%` }}
+                    />
+                  </div>
                 </div>
 
-                <div className="text-xs font-bold text-navy-950 truncate">
-                  {st.shortLabel}
-                </div>
-
-                <div className="mt-2 flex items-center justify-between text-[11px]">
-                  <span className="text-graphite-500">
-                    {st.count} {tr.tasksUnit}
-                  </span>
-                  <span className="font-mono font-bold text-navy-900">
-                    {st.progress}%
-                  </span>
-                </div>
-
-                <div className="w-full h-1.5 rounded-full bg-graphite-200 mt-1 overflow-hidden">
-                  <div
-                    className={`h-full rounded-full transition-all ${
-                      st.blockedCount > 0
-                        ? "bg-red-500"
-                        : st.isDone
-                        ? "bg-emerald-500"
-                        : "bg-navy-800"
-                    }`}
-                    style={{ width: `${st.progress}%` }}
-                  />
-                </div>
-              </button>
+                {/* Live Stage Budget / Overpayment Indicator */}
+                {bud && bud.itemsCount > 0 && (
+                  <div className="mt-2.5 pt-2 border-t border-graphite-200/80 space-y-1">
+                    <div className="flex items-center justify-between gap-1 text-[10px]">
+                      {risk.level === "overpaid" ? (
+                        <span className="font-bold text-red-700 truncate">
+                          Переплата +{formatShortKzt(bud.overpayment)}
+                        </span>
+                      ) : risk.level === "burn_risk" ? (
+                        <span className="font-bold text-amber-800 truncate">
+                          Траты {risk.budgetUsedPercent}% &gt; {st.progress}%
+                        </span>
+                      ) : (
+                        <span className="font-semibold text-emerald-700 truncate">
+                          Смета: {bud.budgetUsedPercent}% (OK)
+                        </span>
+                      )}
+                    </div>
+                    <Link
+                      href={`/audit?stage=${st.id}`}
+                      onClick={(e) => e.stopPropagation()}
+                      className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-navy-700 hover:text-navy-950 hover:underline"
+                    >
+                      <span>
+                        {language === "kz"
+                          ? "Кезең аудиті"
+                          : language === "en"
+                          ? "Stage audit"
+                          : "Аудит этапа"}
+                      </span>
+                      <ArrowUpRight className="w-2.5 h-2.5" />
+                    </Link>
+                  </div>
+                )}
+              </div>
             );
           })}
         </div>
