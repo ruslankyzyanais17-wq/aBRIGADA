@@ -90,6 +90,9 @@ export function AccountingOverpaymentsTab({
   const [certManufacturer, setCertManufacturer] = useState("");
   const [certFile, setCertFile] = useState("Certificate_STRK.pdf");
 
+  // Discipline filter for 5-second director Overpayments view
+  const [devFilterCode, setDevFilterCode] = useState<string>("ALL");
+
   // AI Executive Report Chat
   const [aiQuery, setAiQuery] = useState("");
   const [aiLoading, setAiLoading] = useState(false);
@@ -217,137 +220,144 @@ export function AccountingOverpaymentsTab({
     }
   };
 
+  const filteredDeviations =
+    devFilterCode === "ALL"
+      ? analytics.deviations
+      : analytics.deviations.filter((d) => d.disciplineCode === devFilterCode);
+
+  const foremanSitePhotos = state.supplyRequests.filter((r) =>
+    Boolean(r.invoicePhotoDataUrl)
+  );
+
   return (
     <div className="space-y-5">
-      {/* Executive KPI Strip */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        <div className="bg-white rounded-xl border border-graphite-200 p-3.5 shadow-sm">
-          <div className="text-[11px] font-semibold text-graphite-500">
-            План по сметам (все марки)
+      {/* Director 5-Second KPI Strip (3 Crisp Cards, tabular-nums) */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div className="bg-white rounded-2xl border border-slate-200 p-4">
+          <div className="text-xs font-medium text-slate-500">
+            Бюджет по смете
           </div>
-          <div className="text-lg sm:text-xl font-bold font-mono text-navy-950 mt-1">
+          <div className="text-xl sm:text-2xl font-bold tabular-nums text-slate-900 mt-1">
             {fmtKzt(analytics.planTotal)} ₸
           </div>
         </div>
-        <div className="bg-white rounded-xl border border-graphite-200 p-3.5 shadow-sm">
-          <div className="text-[11px] font-semibold text-graphite-500">
-            Факт + внесметные покупки
-          </div>
-          <div className="text-lg sm:text-xl font-bold font-mono text-navy-950 mt-1">
+        <div className="bg-white rounded-2xl border border-slate-200 p-4">
+          <div className="text-xs font-medium text-slate-500">Факт</div>
+          <div className="text-xl sm:text-2xl font-bold tabular-nums text-slate-900 mt-1">
             {fmtKzt(analytics.factTotal)} ₸
           </div>
         </div>
-        <div className="bg-red-50 rounded-xl border border-red-200 p-3.5 shadow-sm">
-          <div className="text-[11px] font-bold text-red-800 flex items-center gap-1">
+        <div className="bg-red-50/70 rounded-2xl border border-red-200 p-4">
+          <div className="text-xs font-semibold text-red-700 flex items-center gap-1.5">
             <AlertTriangle className="w-3.5 h-3.5" />
-            Переплаты + Вне сметы
+            <span>Перерасход в ₸</span>
           </div>
-          <div className="text-lg sm:text-xl font-extrabold font-mono text-red-700 mt-1">
+          <div className="text-xl sm:text-2xl font-bold tabular-nums text-red-700 mt-1">
             +{fmtKzt(analytics.totalLossRiskKzt)} ₸
           </div>
-          <div className="text-[10.5px] text-red-700/90 mt-0.5">
+          <div className="text-[11px] text-red-700/80 mt-0.5 tabular-nums">
             По смете: +{fmtKzt(analytics.overpayTotal)} • Вне сметы: +
             {fmtKzt(analytics.unbudgetedTotal)}
-          </div>
-        </div>
-        <div className="bg-amber-50 rounded-xl border border-amber-200 p-3.5 shadow-sm">
-          <div className="text-[11px] font-bold text-amber-900">
-            Сигналы недорасхода (проверить прораба)
-          </div>
-          <div className="text-lg sm:text-xl font-extrabold font-mono text-amber-800 mt-1">
-            {analytics.underConsumptionCount} поз.
-          </div>
-          <div className="text-[10.5px] text-amber-800/90 mt-0.5">
-            Факт материала ниже 90% от сметы
+            {analytics.underConsumptionCount > 0
+              ? ` • Недорасход: ${analytics.underConsumptionCount} поз.`
+              : ""}
           </div>
         </div>
       </div>
 
-      {/* Discipline-by-Discipline Plan vs Fact */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-        {analytics.byDiscipline.map((d) => {
-          const totalBad = d.overpayKzt + d.unbudgetedKzt;
-          return (
-            <div
-              key={d.disciplineId}
-              className={`rounded-xl border p-3.5 shadow-sm ${
-                totalBad > 0
-                  ? "bg-red-50/40 border-red-200"
-                  : "bg-white border-graphite-200"
+      {/* Problem Positions Only (with Discipline Filter Chips) */}
+      <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
+        <div className="px-4 py-3 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <h3 className="text-xs sm:text-sm font-bold text-slate-900">
+              Проблемные позиции ({filteredDeviations.length})
+            </h3>
+          </div>
+          <div className="flex flex-wrap items-center gap-1">
+            <button
+              type="button"
+              onClick={() => setDevFilterCode("ALL")}
+              className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors ${
+                devFilterCode === "ALL"
+                  ? "bg-blue-600 text-white border-blue-600"
+                  : "bg-white text-slate-600 border-slate-200 hover:bg-slate-50"
               }`}
             >
-              <div className="flex items-center justify-between gap-2">
-                <span className="px-2 py-0.5 rounded bg-navy-900 text-white text-xs font-bold">
-                  {d.code}
-                </span>
-                <span
-                  className={`text-xs font-mono font-extrabold ${
-                    totalBad > 0 ? "text-red-700" : "text-emerald-700"
+              Все разделы
+            </button>
+            {analytics.byDiscipline.map((d) => {
+              const bad = d.overpayKzt + d.unbudgetedKzt;
+              const active = devFilterCode === d.code;
+              return (
+                <button
+                  key={d.disciplineId}
+                  type="button"
+                  onClick={() => setDevFilterCode(d.code)}
+                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors tabular-nums ${
+                    active
+                      ? "bg-blue-600 text-white border-blue-600"
+                      : bad > 0
+                      ? "bg-red-50 text-red-800 border-red-200 hover:bg-red-100"
+                      : "bg-white text-slate-600 border-slate-200 hover:bg-slate-50"
                   }`}
                 >
-                  {totalBad > 0 ? `+${fmtKzt(totalBad)} ₸` : "Без переплат"}
-                </span>
-              </div>
-              <div className="text-xs font-semibold text-navy-950 mt-1.5 truncate">
-                {d.title}
-              </div>
-              <div className="mt-2 grid grid-cols-2 gap-1 text-[11px] font-mono text-graphite-600">
-                <span>План: {fmtKzt(d.planTotal)} ₸</span>
-                <span>Факт: {fmtKzt(d.factTotal)} ₸</span>
-              </div>
-              {d.underConsumptionCount > 0 && (
-                <div className="mt-1.5 text-[10.5px] font-semibold text-amber-800">
-                  ⚠ Недорасход по {d.underConsumptionCount} поз. — проверить
-                  прораба
-                </div>
-              )}
-            </div>
-          );
-        })}
-      </div>
-
-      {/* Deviations Table (Red Overpays + Unbudgeted + Amber Under-consumption) */}
-      <div className="bg-white rounded-xl border border-graphite-200 shadow-sm overflow-hidden">
-        <div className="px-4 py-3 border-b border-graphite-200 flex items-center justify-between">
-          <h3 className="text-xs font-bold uppercase tracking-wider text-navy-950">
-            Реестр отклонений План vs Факт (реальное время)
-          </h3>
-          <span className="text-[11px] font-semibold text-red-700">
-            {analytics.deviations.length} отклонений
-          </span>
+                  <span>{d.code}</span>
+                  {bad > 0 && !active && (
+                    <span className="w-1.5 h-1.5 rounded-full bg-red-600" />
+                  )}
+                </button>
+              );
+            })}
+          </div>
         </div>
-        <div className="overflow-x-auto">
-          <table className="w-full text-xs border-collapse">
-            <thead>
-              <tr className="bg-graphite-50 border-b border-graphite-200 text-[11px] text-graphite-600">
-                <th className="px-3 py-2 text-left">Раздел → Подраздел</th>
-                <th className="px-3 py-2 text-left">Позиция / Закупка</th>
-                <th className="px-3 py-2 text-right">План → Факт</th>
-                <th className="px-3 py-2 text-right">Отклонение (₸)</th>
-                <th className="px-3 py-2 text-left">Статус</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-graphite-100">
-              {analytics.deviations.map((dev, idx) => (
-                <tr
-                  key={idx}
-                  className={
-                    dev.type === "underconsumption"
-                      ? "bg-amber-50/40"
-                      : "bg-red-50/30"
-                  }
-                >
-                  <td className="px-3 py-2 whitespace-nowrap font-bold text-navy-900">
-                    {dev.disciplineCode} → {dev.subsectionCode}
-                  </td>
-                  <td className="px-3 py-2 text-graphite-900">{dev.itemName}</td>
-                  <td className="px-3 py-2 text-right font-mono whitespace-nowrap">
-                    {dev.type === "unbudgeted"
-                      ? `0 → ${dev.factQty} ${dev.unit}`
-                      : `${dev.planQty} → ${dev.factQty} ${dev.unit}`}
-                  </td>
-                  <td
-                    className={`px-3 py-2 text-right font-mono font-extrabold whitespace-nowrap ${
+
+        {filteredDeviations.length === 0 ? (
+          <div className="p-6 text-center text-xs text-emerald-700 font-medium">
+            В выбранном разделе переплат и отклонений не обнаружено.
+          </div>
+        ) : (
+          <div className="divide-y divide-slate-100">
+            {filteredDeviations.map((dev, idx) => (
+              <div
+                key={idx}
+                className={`px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs ${
+                  dev.type === "underconsumption"
+                    ? "bg-amber-50/40"
+                    : "bg-red-50/30"
+                }`}
+              >
+                <div className="min-w-0 space-y-0.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="px-1.5 py-0.5 rounded bg-slate-900 text-white text-[10px] font-bold">
+                      {dev.disciplineCode}
+                    </span>
+                    <span className="font-semibold text-slate-700">
+                      {dev.subsectionCode}
+                    </span>
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${
+                        dev.type === "overpay"
+                          ? "bg-red-100 text-red-800"
+                          : dev.type === "unbudgeted"
+                          ? "bg-red-600 text-white"
+                          : "bg-amber-100 text-amber-900"
+                      }`}
+                    >
+                      {dev.type === "overpay"
+                        ? "Перерасход"
+                        : dev.type === "unbudgeted"
+                        ? "Вне сметы"
+                        : "Недорасход"}
+                    </span>
+                  </div>
+                  <div className="font-semibold text-slate-900">
+                    {dev.itemName}
+                  </div>
+                </div>
+
+                <div className="flex sm:flex-col items-center sm:items-end justify-between gap-1 shrink-0 tabular-nums">
+                  <span
+                    className={`font-bold text-sm ${
                       dev.type === "underconsumption"
                         ? "text-amber-800"
                         : "text-red-700"
@@ -355,30 +365,57 @@ export function AccountingOverpaymentsTab({
                   >
                     {dev.diffKzt >= 0 ? "+" : "−"}
                     {fmtKzt(Math.abs(dev.diffKzt))} ₸
-                  </td>
-                  <td className="px-3 py-2 whitespace-nowrap">
-                    <span
-                      className={`px-2 py-0.5 rounded-full text-[10.5px] font-bold ${
-                        dev.type === "overpay"
-                          ? "bg-red-100 text-red-800"
-                          : dev.type === "unbudgeted"
-                          ? "bg-rose-600 text-white"
-                          : "bg-amber-100 text-amber-900"
-                      }`}
-                    >
-                      {dev.type === "overpay"
-                        ? "Перерасход / Цена"
-                        : dev.type === "unbudgeted"
-                        ? "Вне сметы"
-                        : "Недорасход (проверить!)"}
-                    </span>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+                  </span>
+                  <span className="text-[11px] text-slate-500">
+                    {dev.type === "unbudgeted"
+                      ? `0 → ${dev.factQty} ${dev.unit}`
+                      : `План ${dev.planQty} → Факт ${dev.factQty} ${dev.unit}`}
+                  </span>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
+
+      {/* Synced Site Waybill Photos from Foreman (Visible to Accountant on Web!) */}
+      {foremanSitePhotos.length > 0 && (
+        <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-3">
+          <div className="text-xs font-bold text-slate-900 flex items-center gap-2">
+            <Camera className="w-4 h-4 text-blue-600" />
+            <span>
+              Фото накладных с объекта от прораба ({foremanSitePhotos.length})
+            </span>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+            {foremanSitePhotos.map((req) => (
+              <div
+                key={req.id}
+                className="rounded-xl border border-slate-200 p-2.5 flex items-center gap-3 bg-slate-50/50"
+              >
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={req.invoicePhotoDataUrl!}
+                  alt={req.invoicePhotoName || "Накладная"}
+                  className="w-12 h-12 rounded-lg object-cover border border-slate-200 shrink-0"
+                />
+                <div className="min-w-0 text-xs">
+                  <div className="font-bold text-slate-900 truncate">
+                    {req.disciplineCode} → {req.subsectionLabel}
+                  </div>
+                  <div className="text-[11px] text-slate-600 truncate">
+                    {req.materialName} ({req.siteAcceptedQty ?? req.requestedQty}{" "}
+                    {req.unit})
+                  </div>
+                  <div className="text-[10px] text-emerald-700 font-medium truncate">
+                    {req.invoicePhotoName || "Фото накладной"}
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Executive AI Chat for Reports (Business Plan) */}
       {plan === "START" ? (
@@ -860,7 +897,7 @@ export function SupplyChainRoleTab({
           <div className="flex items-center gap-2 text-xs font-bold text-navy-950">
             <Package className="w-4 h-4 text-navy-800" />
             <span>
-              Снабжение и приёмка материалов — строгий ролевой доступ (RBAC)
+              Снабжение и приёмка материалов — пошаговый контроль по ролям
             </span>
           </div>
           <span className="text-[11px] text-graphite-500">
@@ -1239,9 +1276,9 @@ function StepCell({
       {onPhotoCapture && (
         <div className="pt-1 space-y-1">
           {editable && (
-            <label className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-white border border-sky-300 text-[10px] font-semibold text-sky-900 hover:bg-sky-50 cursor-pointer">
-              <Camera className="w-3 h-3 text-sky-700" />
-              <span>Фото накладной</span>
+            <label className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[10.5px] font-semibold cursor-pointer transition-colors">
+              <Camera className="w-3.5 h-3.5" />
+              <span>Сфотографировать накладную</span>
               <input
                 type="file"
                 accept="image/*"

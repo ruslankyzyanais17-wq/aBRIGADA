@@ -8,6 +8,7 @@ import {
   Image as ImageIcon,
   Loader2,
   Printer,
+  Share2,
   X,
 } from "lucide-react";
 import {
@@ -183,32 +184,62 @@ export function AsrPrintPackageModal({
     }
   };
 
+  const handleShareWhatsApp = async () => {
+    const shareTitle = `АСР ${asr.actNumber} (${asr.disciplineCode} — ${asr.subsectionCode})`;
+    const shareText = `${shareTitle}\nОбъект: ${project.name}\nПозиций: ${items.length}, схем РП: ${sheets.length}, сертификатов: ${certificates.length}.`;
+
+    if (typeof navigator !== "undefined" && typeof navigator.share === "function") {
+      try {
+        await navigator.share({
+          title: shareTitle,
+          text: shareText,
+          url: window.location.href,
+        });
+        return;
+      } catch {
+        // user cancelled or unsupported — fall through to WhatsApp
+      }
+    }
+    const waUrl = `https://wa.me/?text=${encodeURIComponent(
+      `${shareText}\n${typeof window !== "undefined" ? window.location.href : ""}`
+    )}`;
+    window.open(waUrl, "_blank", "noopener,noreferrer");
+  };
+
   const totalPages = 1 + sheets.length + (certificates.length > 0 ? 1 : 0);
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4 overflow-y-auto">
-      <div className="bg-graphite-100 rounded-2xl border border-graphite-300 shadow-2xl w-full max-w-5xl max-h-[94vh] flex flex-col overflow-hidden">
-        {/* Modal Header */}
-        <div className="px-4 py-3 bg-navy-950 text-white flex flex-wrap items-center justify-between gap-2 shrink-0">
+    <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-2 sm:p-4 overflow-y-auto">
+      <div className="bg-slate-100 rounded-2xl border border-slate-200 shadow-2xl w-full max-w-5xl max-h-[94vh] flex flex-col overflow-hidden">
+        {/* Clean Light Modal Header */}
+        <div className="px-4 py-3 bg-white border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 shrink-0">
           <div className="flex items-center gap-2 min-w-0">
-            <FileCheck2 className="w-5 h-5 text-emerald-400 shrink-0" />
+            <FileCheck2 className="w-5 h-5 text-emerald-600 shrink-0" />
             <div className="min-w-0">
-              <div className="text-sm font-bold truncate">
-                Единый PDF-пакет АСР {asr.actNumber} ({asr.disciplineCode} →{" "}
+              <div className="text-sm font-bold text-slate-900 truncate">
+                PDF-пакет АСР {asr.actNumber} ({asr.disciplineCode} →{" "}
                 {asr.subsectionCode})
               </div>
-              <div className="text-[11px] text-navy-200">
-                {totalPages} стр. A4: Бланк АСР РК + {sheets.length} исп. схем +{" "}
-                {certificates.length} серт. качества
+              <div className="text-[11px] text-slate-500 tabular-nums">
+                {totalPages} стр. A4 • Бланк АСР РК + {sheets.length} схем РП +{" "}
+                {certificates.length} серт.
               </div>
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => void handleShareWhatsApp()}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 text-xs font-semibold transition-colors"
+            >
+              <Share2 className="w-3.5 h-3.5" />
+              <span>WhatsApp / Поделиться</span>
+            </button>
             <button
               type="button"
               onClick={() => window.print()}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-xs font-semibold"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold"
             >
               <Printer className="w-3.5 h-3.5" />
               <span className="hidden sm:inline">Печать</span>
@@ -217,19 +248,19 @@ export function AsrPrintPackageModal({
               type="button"
               disabled={exporting}
               onClick={handleDownloadPdf}
-              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-xs font-bold shadow-sm disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold disabled:opacity-50"
             >
               {exporting ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
               ) : (
                 <Download className="w-3.5 h-3.5" />
               )}
-              <span>Скачать PDF-пакет</span>
+              <span>Скачать PDF</span>
             </button>
             <button
               type="button"
               onClick={onClose}
-              className="p-1.5 rounded-lg hover:bg-white/15 text-navy-200 hover:text-white"
+              className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500 hover:text-slate-900"
             >
               <X className="w-4 h-4" />
             </button>

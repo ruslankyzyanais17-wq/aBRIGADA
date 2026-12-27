@@ -453,6 +453,10 @@ export function BlueprintLibraryDrawer({
 }) {
   const [query, setQuery] = useState("");
   const [onlyGraphic, setOnlyGraphic] = useState(true);
+  const [zoomedSheet, setZoomedSheet] = useState<PtoBlueprintSheet | null>(
+    null
+  );
+  const [zoomPct, setZoomPct] = useState(100);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -552,9 +556,14 @@ export function BlueprintLibraryDrawer({
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
               {filtered.map((sh) => (
-                <div
+                <button
                   key={sh.id}
-                  className="rounded-xl border border-graphite-200 bg-white p-2.5 space-y-2 hover:border-navy-300 transition-colors"
+                  type="button"
+                  onClick={() => {
+                    setZoomedSheet(sh);
+                    setZoomPct(100);
+                  }}
+                  className="text-left rounded-xl border border-slate-200 bg-white p-2.5 space-y-2 hover:border-blue-500 transition-colors"
                 >
                   <BlueprintVectorPreview
                     sheet={sh}
@@ -562,7 +571,7 @@ export function BlueprintLibraryDrawer({
                     compact
                   />
                   <div className="flex items-start justify-between gap-2">
-                    <div className="text-xs font-bold text-navy-950 leading-snug">
+                    <div className="text-xs font-bold text-slate-900 leading-snug">
                       Лист {sh.sheetNumber} — {sh.title}
                     </div>
                     {!sh.isGraphic && (
@@ -571,12 +580,69 @@ export function BlueprintLibraryDrawer({
                       </span>
                     )}
                   </div>
-                </div>
+                </button>
               ))}
             </div>
           )}
         </div>
       </div>
+
+      {/* Fullscreen Zoomable Blueprint Viewer (for mobile pinch/zoom & desktop detail) */}
+      {zoomedSheet && (
+        <div
+          className="fixed inset-0 z-[60] bg-slate-950/85 flex flex-col"
+          onClick={() => setZoomedSheet(null)}
+        >
+          <div
+            className="px-4 py-3 bg-white border-b border-slate-200 flex items-center justify-between gap-3"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="text-xs sm:text-sm font-bold text-slate-900 truncate">
+              Лист {zoomedSheet.sheetNumber} — {zoomedSheet.title}
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => setZoomPct((z) => Math.max(75, z - 25))}
+                className="px-2.5 py-1 rounded-lg border border-slate-200 text-xs font-bold text-slate-700"
+              >
+                −
+              </button>
+              <span className="text-xs font-semibold text-slate-700 w-11 text-center tabular-nums">
+                {zoomPct}%
+              </span>
+              <button
+                type="button"
+                onClick={() => setZoomPct((z) => Math.min(250, z + 25))}
+                className="px-2.5 py-1 rounded-lg border border-slate-200 text-xs font-bold text-slate-700"
+              >
+                +
+              </button>
+              <button
+                type="button"
+                onClick={() => setZoomedSheet(null)}
+                className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+          <div
+            className="flex-1 overflow-auto p-4 flex items-start justify-center touch-pinch-zoom"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div
+              style={{ width: `${zoomPct}%`, maxWidth: "1400px" }}
+              className="bg-white rounded-xl p-2 shadow-2xl transition-all"
+            >
+              <BlueprintVectorPreview
+                sheet={zoomedSheet}
+                albumCode={albums[0]?.albumCode}
+              />
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -603,6 +669,10 @@ export function SubsectionSheetsPickerModal({
 }) {
   const [query, setQuery] = useState("");
   const [onlyGraphic, setOnlyGraphic] = useState(true);
+  const [zoomedSheet, setZoomedSheet] = useState<PtoBlueprintSheet | null>(
+    null
+  );
+  const [zoomPct, setZoomPct] = useState(100);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();

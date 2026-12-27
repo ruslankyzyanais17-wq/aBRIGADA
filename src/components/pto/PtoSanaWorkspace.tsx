@@ -3,6 +3,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
+  Bot,
   Building2,
   CheckCircle2,
   ChevronDown,
@@ -14,6 +15,7 @@ import {
   FileText,
   FolderPlus,
   Layers,
+  Menu,
   Package,
   Plus,
   Scale,
@@ -59,6 +61,7 @@ import {
 } from "./PtoSupplyAndAccountingTabs";
 import { CompanyProfileBillingTab } from "./CompanyProfileBillingTab";
 import { PtoDocsAvrTab } from "./PtoDocsAvrTab";
+import { PtoAiAssistantTab } from "./PtoAiAssistantTab";
 import {
   BlueprintLibraryDrawer,
   ProjectPassportModal,
@@ -67,7 +70,13 @@ import {
   UploadedEstimatesModal,
 } from "./PtoDrawersAndModals";
 
-type PtoTabId = "estimates" | "docs" | "supply" | "overpayments" | "profile";
+type PtoTabId =
+  | "estimates"
+  | "docs"
+  | "supply"
+  | "overpayments"
+  | "ai"
+  | "profile";
 
 function fmtKzt(n: number): string {
   return new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 0 }).format(
@@ -91,6 +100,8 @@ export function PtoSanaWorkspace() {
 
   const [activeTab, setActiveTab] = useState<PtoTabId>("estimates");
   const [activeRole, setActiveRole] = useState<PtoUserRole>("PTO");
+  const [uiLang, setUiLang] = useState<"ru" | "kz">("ru");
+  const [mobileMenuSheetOpen, setMobileMenuSheetOpen] = useState(false);
   const [selectedBuildingId, setSelectedBuildingId] = useState<string>("all");
   const [selectedDisciplineId, setSelectedDisciplineId] =
     useState<string>("all");
@@ -967,25 +978,22 @@ export function PtoSanaWorkspace() {
     };
   }, [certsModalTarget, state.certificates, state.disciplines]);
 
-  // Clean 4 human-readable main tabs (zero jargon!)
+  // Clean 5 Desktop tabs (human language, RU/KZ, zero jargon!)
   const mainTabs: Array<{
     id: PtoTabId;
     label: string;
-    mobileLabel: string;
     icon: React.ComponentType<{ className?: string }>;
     badge?: string;
     isAlert?: boolean;
   }> = [
     {
       id: "estimates",
-      label: "Смета и АСР",
-      mobileLabel: "Смета",
+      label: uiLang === "kz" ? "Смета және АСР" : "Смета и АСР",
       icon: Layers,
     },
     {
       id: "docs",
-      label: "Документы (АСР / АВР)",
-      mobileLabel: "Документы",
+      label: uiLang === "kz" ? "Құжаттар" : "Документы",
       icon: FileCheck2,
       badge:
         state.asrPackages.length > 0
@@ -994,20 +1002,23 @@ export function PtoSanaWorkspace() {
     },
     {
       id: "supply",
-      label: "Снабжение",
-      mobileLabel: "Снабжение",
+      label: uiLang === "kz" ? "Жабдықтау" : "Снабжение",
       icon: Package,
     },
     {
       id: "overpayments",
-      label: "Переплаты",
-      mobileLabel: "Переплаты",
+      label: uiLang === "kz" ? "Артық төлемдер" : "Переплаты",
       icon: Scale,
       badge:
         analytics.totalLossRiskKzt > 0
           ? `+${fmtKzt(analytics.totalLossRiskKzt)} ₸`
           : undefined,
       isAlert: analytics.totalLossRiskKzt > 0,
+    },
+    {
+      id: "ai",
+      label: uiLang === "kz" ? "ЖИ-көмекші" : "ИИ-помощник",
+      icon: Bot,
     },
   ];
 
@@ -1047,18 +1058,18 @@ export function PtoSanaWorkspace() {
         }}
       />
 
-      {/* ==================== 1. COMPACT SINGLE-ROW TOP HEADER (NO DARK HERO!) ==================== */}
-      <div className="bg-white rounded-2xl border border-graphite-200 px-3.5 sm:px-4 py-2.5 shadow-xs space-y-2.5">
+      {/* ==================== 1. ARMETA CLEAN WHITE TOP HEADER (1 ROW) ==================== */}
+      <div className="bg-white rounded-2xl border border-slate-200 px-3.5 sm:px-4 py-2.5 space-y-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2.5">
           {/* Left: Object Switcher + Паспорт объекта */}
           <div className="flex flex-wrap items-center gap-2 min-w-0 flex-1">
             <div className="flex items-center gap-2 min-w-0 max-w-full sm:max-w-md">
-              <Building2 className="w-4 h-4 text-navy-800 shrink-0" />
+              <Building2 className="w-4 h-4 text-blue-600 shrink-0" />
               <select
                 value={company.activeProjectId}
                 onChange={(e) => handleSelectProject(e.target.value)}
                 aria-label="Выбор строительного объекта"
-                className="min-w-0 flex-1 px-2.5 py-1.5 rounded-xl border border-graphite-200 bg-slate-50 hover:bg-white text-xs sm:text-sm font-bold text-navy-950 truncate focus:outline-none focus:border-navy-700"
+                className="min-w-0 flex-1 px-2.5 py-1.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-white text-xs sm:text-sm font-bold text-slate-900 truncate focus:outline-none focus:border-blue-600"
               >
                 {company.projects.map((p) => (
                   <option key={p.id} value={p.id}>
@@ -1071,15 +1082,42 @@ export function PtoSanaWorkspace() {
             <button
               type="button"
               onClick={() => setPassportOpen(true)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-graphite-200 bg-white hover:bg-slate-50 text-xs font-semibold text-graphite-700 hover:text-navy-950 transition-colors shrink-0"
+              className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 hover:text-slate-900 transition-colors shrink-0"
             >
-              <FileText className="w-3.5 h-3.5 text-navy-700" />
-              <span>Паспорт объекта</span>
+              <FileText className="w-3.5 h-3.5 text-slate-500" />
+              <span>
+                {uiLang === "kz" ? "Нысан паспорты" : "Паспорт объекта"}
+              </span>
             </button>
           </div>
 
-          {/* Right: Compact Demo Role Switcher (Demo Only) + Profile / Tariff Button */}
+          {/* Right: РУС | ҚАЗ + Demo Role (demo only) + Profile / Plan Pill */}
           <div className="flex items-center gap-2 shrink-0">
+            <div className="hidden sm:inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-[11px] font-semibold">
+              <button
+                type="button"
+                onClick={() => setUiLang("ru")}
+                className={`px-2 py-0.5 rounded-md transition-colors ${
+                  uiLang === "ru"
+                    ? "bg-white text-slate-900 shadow-xs"
+                    : "text-slate-500 hover:text-slate-900"
+                }`}
+              >
+                РУС
+              </button>
+              <button
+                type="button"
+                onClick={() => setUiLang("kz")}
+                className={`px-2 py-0.5 rounded-md transition-colors ${
+                  uiLang === "kz"
+                    ? "bg-white text-slate-900 shadow-xs"
+                    : "text-slate-500 hover:text-slate-900"
+                }`}
+              >
+                ҚАЗ
+              </button>
+            </div>
+
             {company.isDemo && (
               <select
                 value={activeRole}
@@ -1089,7 +1127,7 @@ export function PtoSanaWorkspace() {
               >
                 {(Object.keys(PTO_ROLE_LABELS) as PtoUserRole[]).map((r) => (
                   <option key={r} value={r}>
-                    Демо: {PTO_ROLE_LABELS[r].short}
+                    {PTO_ROLE_LABELS[r].short}
                   </option>
                 ))}
               </select>
@@ -1104,19 +1142,19 @@ export function PtoSanaWorkspace() {
               }
               className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-semibold transition-colors ${
                 activeTab === "profile"
-                  ? "bg-navy-900 border-navy-900 text-white"
-                  : "bg-white border-graphite-200 text-navy-950 hover:bg-slate-50"
+                  ? "bg-blue-600 border-blue-600 text-white"
+                  : "bg-white border-slate-200 text-slate-900 hover:bg-slate-50"
               }`}
             >
               <UserCircle2 className="w-4 h-4 shrink-0" />
-              <span className="hidden sm:inline max-w-[140px] truncate">
+              <span className="hidden lg:inline max-w-[140px] truncate">
                 {company.companyName}
               </span>
               <span
-                className={`px-1.5 py-0.5 rounded-md text-[10px] font-bold ${
+                className={`px-1.5 py-0.5 rounded-md text-[10px] font-semibold ${
                   activeTab === "profile"
                     ? "bg-white/20 text-white"
-                    : "bg-navy-50 text-navy-800"
+                    : "bg-blue-50 text-blue-700"
                 }`}
               >
                 {currentPlanSpec.name}
@@ -1125,10 +1163,10 @@ export function PtoSanaWorkspace() {
           </div>
         </div>
 
-        {/* Clean Single-Row Desktop Navigation Tabs (4 human labels) */}
+        {/* Clean Single-Row Desktop Navigation Tabs (5 crisp tabs) */}
         <nav
           aria-label="Навигация ПТО"
-          className="hidden md:flex items-center gap-1 pt-2 border-t border-graphite-100"
+          className="hidden md:flex items-center gap-1 pt-2 border-t border-slate-100"
         >
           {mainTabs.map((tab) => {
             const Icon = tab.icon;
@@ -1140,20 +1178,20 @@ export function PtoSanaWorkspace() {
                 onClick={() => setActiveTab(tab.id)}
                 className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold transition-colors ${
                   active
-                    ? "bg-navy-900 text-white shadow-xs"
-                    : "text-graphite-600 hover:text-navy-950 hover:bg-slate-100"
+                    ? "bg-blue-600 text-white"
+                    : "text-slate-600 hover:text-slate-900 hover:bg-slate-100"
                 }`}
               >
                 <Icon className="w-3.5 h-3.5" />
                 <span>{tab.label}</span>
                 {tab.badge && (
                   <span
-                    className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold ${
+                    className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold tabular-nums ${
                       tab.isAlert
                         ? "bg-red-600 text-white"
                         : active
                         ? "bg-white/20 text-white"
-                        : "bg-slate-200 text-graphite-700"
+                        : "bg-slate-200 text-slate-700"
                     }`}
                   >
                     {tab.badge}
@@ -2124,7 +2162,17 @@ export function PtoSanaWorkspace() {
         />
       )}
 
-      {/* ==================== TAB 5: ПРОФИЛЬ КОМПАНИИ И ТАРИФ ==================== */}
+      {/* ==================== TAB 5: ИИ-ПОМОЩНИК (ARMETA 2-STEP) ==================== */}
+      {activeTab === "ai" && (
+        <PtoAiAssistantTab
+          state={state}
+          analytics={analytics}
+          plan={company.plan}
+          onUpgradeToBusiness={() => handleChangePlan("BUSINESS")}
+        />
+      )}
+
+      {/* ==================== TAB 6: ПРОФИЛЬ КОМПАНИИ И ТАРИФ ==================== */}
       {activeTab === "profile" && (
         <CompanyProfileBillingTab
           company={company}
@@ -2144,35 +2192,35 @@ export function PtoSanaWorkspace() {
       {/* ==================== FLOATING STICKY BOTTOM ACTION BAR (WHEN 1+ ITEMS CHECKED) ==================== */}
       {activeTab === "estimates" && selectedItemIds.length > 0 && (
         <div className="fixed bottom-16 md:bottom-5 inset-x-3 md:inset-x-auto md:left-1/2 md:-translate-x-1/2 z-40 print:hidden">
-          <div className="bg-navy-950 text-white rounded-2xl shadow-2xl border border-white/10 px-4 py-3 flex flex-wrap items-center justify-between gap-3 md:min-w-[560px]">
-            <div className="flex items-center gap-2 text-xs font-bold">
-              <span className="w-6 h-6 rounded-full bg-emerald-500 text-white flex items-center justify-center text-[11px] font-extrabold">
+          <div className="bg-slate-900 text-white rounded-2xl shadow-2xl border border-slate-700 px-4 py-3 flex flex-wrap items-center justify-between gap-3 md:min-w-[560px]">
+            <div className="flex items-center gap-2 text-xs font-semibold tabular-nums">
+              <span className="w-6 h-6 rounded-full bg-blue-600 text-white flex items-center justify-center text-[11px] font-bold">
                 {selectedItemIds.length}
               </span>
-              <span>Выбрано позиций: {selectedItemIds.length}</span>
+              <span>Выбрано: {selectedItemIds.length}</span>
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
                 onClick={handleGenerateAsrFromSelection}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-navy-950 text-xs font-extrabold shadow-sm transition-colors"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold transition-colors"
               >
                 <FileCheck2 className="w-4 h-4" />
-                <span>Сформировать АСР (PDF)</span>
+                <span>Собрать АСР (PDF)</span>
               </button>
               <button
                 type="button"
                 onClick={handleAddSelectionToAvr}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-bold transition-colors"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-semibold transition-colors"
               >
                 <FileSpreadsheet className="w-4 h-4" />
-                <span>Добавить в АВР</span>
+                <span>В АВР (Excel/PDF)</span>
               </button>
               <button
                 type="button"
                 onClick={() => setCheckedItems({})}
-                className="px-2.5 py-2 rounded-xl text-navy-200 hover:text-white hover:bg-white/10 text-xs font-semibold"
+                className="px-2.5 py-2 rounded-xl text-slate-300 hover:text-white hover:bg-white/10 text-xs font-medium"
               >
                 Сбросить
               </button>
@@ -2292,44 +2340,179 @@ export function PtoSanaWorkspace() {
           );
         })()}
 
-      {/* ==================== MOBILE BOTTOM NAVIGATION BAR (< 768px) ==================== */}
+      {/* ==================== MOBILE MENU BOTTOM SHEET (Документы, ИИ, Паспорт, Профиль, Язык) ==================== */}
+      {mobileMenuSheetOpen && (
+        <div
+          className="fixed inset-0 z-50 md:hidden bg-slate-950/45 flex items-end"
+          onClick={() => setMobileMenuSheetOpen(false)}
+        >
+          <div
+            className="w-full bg-white rounded-t-3xl border-t border-slate-200 p-5 space-y-3 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between pb-2 border-b border-slate-100">
+              <span className="text-sm font-bold text-slate-900">
+                {uiLang === "kz" ? "Мәзір" : "Меню"}
+              </span>
+              <div className="flex items-center gap-2">
+                <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-[11px] font-semibold">
+                  <button
+                    type="button"
+                    onClick={() => setUiLang("ru")}
+                    className={`px-2 py-0.5 rounded-md ${
+                      uiLang === "ru"
+                        ? "bg-white text-slate-900 shadow-xs"
+                        : "text-slate-500"
+                    }`}
+                  >
+                    РУС
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setUiLang("kz")}
+                    className={`px-2 py-0.5 rounded-md ${
+                      uiLang === "kz"
+                        ? "bg-white text-slate-900 shadow-xs"
+                        : "text-slate-500"
+                    }`}
+                  >
+                    ҚАЗ
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setMobileMenuSheetOpen(false)}
+                  className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 gap-2 text-sm font-semibold">
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveTab("docs");
+                  setMobileMenuSheetOpen(false);
+                }}
+                className="flex items-center justify-between px-4 py-3 rounded-xl border border-slate-200 bg-slate-50 text-slate-900"
+              >
+                <span className="inline-flex items-center gap-2.5">
+                  <FileCheck2 className="w-4 h-4 text-blue-600" />
+                  <span>Документы (АСР / АВР)</span>
+                </span>
+                <span className="text-xs text-slate-500 tabular-nums">
+                  {state.asrPackages.length}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveTab("ai");
+                  setMobileMenuSheetOpen(false);
+                }}
+                className="flex items-center gap-2.5 px-4 py-3 rounded-xl border border-slate-200 bg-slate-50 text-slate-900"
+              >
+                <Bot className="w-4 h-4 text-blue-600" />
+                <span>ИИ-помощник</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setPassportOpen(true);
+                  setMobileMenuSheetOpen(false);
+                }}
+                className="flex items-center gap-2.5 px-4 py-3 rounded-xl border border-slate-200 bg-slate-50 text-slate-900"
+              >
+                <FileText className="w-4 h-4 text-slate-600" />
+                <span>Паспорт объекта</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveTab("profile");
+                  setMobileMenuSheetOpen(false);
+                }}
+                className="flex items-center justify-between px-4 py-3 rounded-xl border border-slate-200 bg-slate-50 text-slate-900"
+              >
+                <span className="inline-flex items-center gap-2.5">
+                  <UserCircle2 className="w-4 h-4 text-slate-600" />
+                  <span>Профиль и тариф</span>
+                </span>
+                <span className="px-2 py-0.5 rounded bg-blue-50 text-blue-700 text-xs">
+                  {currentPlanSpec.name}
+                </span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ==================== MOBILE BOTTOM NAVIGATION BAR (< 768px — EXACT 4 TABS) ==================== */}
       <nav
         aria-label="Мобильная навигация"
-        className="fixed bottom-0 inset-x-0 z-30 md:hidden bg-white/95 backdrop-blur border-t border-graphite-200 px-1 py-1.5 grid grid-cols-5 gap-1 print:hidden shadow-lg"
+        className="fixed bottom-0 inset-x-0 z-30 md:hidden bg-white/95 backdrop-blur border-t border-slate-200 px-2 py-1.5 grid grid-cols-4 gap-1 print:hidden shadow-lg"
       >
-        {mainTabs.map((tab) => {
-          const Icon = tab.icon;
-          const active = activeTab === tab.id;
+        {[
+          {
+            id: "estimates" as const,
+            label: uiLang === "kz" ? "Смета" : "Смета",
+            icon: Layers,
+            alert: false,
+          },
+          {
+            id: "supply" as const,
+            label: uiLang === "kz" ? "Жабдықтау" : "Снабжение",
+            icon: Package,
+            alert: false,
+          },
+          {
+            id: "overpayments" as const,
+            label: uiLang === "kz" ? "Артық төлем" : "Переплаты",
+            icon: Scale,
+            alert: analytics.totalLossRiskKzt > 0,
+          },
+        ].map((item) => {
+          const Icon = item.icon;
+          const active = activeTab === item.id;
           return (
             <button
-              key={tab.id}
+              key={item.id}
               type="button"
-              onClick={() => setActiveTab(tab.id)}
-              className={`relative flex flex-col items-center justify-center py-1 rounded-xl text-[10px] font-bold transition-colors ${
+              onClick={() => setActiveTab(item.id)}
+              className={`relative flex flex-col items-center justify-center py-1.5 rounded-xl text-[10.5px] font-semibold transition-colors ${
                 active
-                  ? "bg-navy-900 text-white"
-                  : "text-graphite-600 hover:bg-slate-100"
+                  ? "bg-blue-600 text-white"
+                  : "text-slate-600 hover:bg-slate-100"
               }`}
             >
               <Icon className="w-4 h-4 mb-0.5" />
-              <span className="truncate max-w-full">{tab.mobileLabel}</span>
-              {tab.isAlert && (
-                <span className="absolute top-1 right-2 w-2 h-2 rounded-full bg-red-600" />
+              <span className="truncate max-w-full">{item.label}</span>
+              {item.alert && !active && (
+                <span className="absolute top-1.5 right-4 w-2 h-2 rounded-full bg-red-600" />
               )}
             </button>
           );
         })}
+
         <button
           type="button"
-          onClick={() => setActiveTab("profile")}
-          className={`flex flex-col items-center justify-center py-1 rounded-xl text-[10px] font-bold transition-colors ${
-            activeTab === "profile"
-              ? "bg-navy-900 text-white"
-              : "text-graphite-600 hover:bg-slate-100"
+          onClick={() => setMobileMenuSheetOpen(true)}
+          className={`flex flex-col items-center justify-center py-1.5 rounded-xl text-[10.5px] font-semibold transition-colors ${
+            activeTab === "docs" ||
+            activeTab === "ai" ||
+            activeTab === "profile" ||
+            mobileMenuSheetOpen
+              ? "bg-blue-600 text-white"
+              : "text-slate-600 hover:bg-slate-100"
           }`}
         >
-          <UserCircle2 className="w-4 h-4 mb-0.5" />
-          <span className="truncate max-w-full">Профиль</span>
+          <Menu className="w-4 h-4 mb-0.5" />
+          <span>{uiLang === "kz" ? "Мәзір" : "Меню"}</span>
         </button>
       </nav>
     </div>

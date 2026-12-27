@@ -326,7 +326,7 @@ export function CompanyProfileBillingTab({
           <div className="flex items-center gap-2 text-xs font-bold text-navy-950">
             <Users className="w-4 h-4 text-navy-800" />
             <span>
-              Сотрудники и роли RBAC ({company.members.length} /{" "}
+              Сотрудники и роли ({company.members.length} /{" "}
               {Number.isFinite(planSpec.maxUsers) ? planSpec.maxUsers : "∞"})
             </span>
           </div>

@@ -6,9 +6,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import {
   ArrowLeft,
   ArrowRight,
-  Building2,
   Check,
-  CheckCircle2,
   HardHat,
   Play,
   ShieldCheck,
@@ -43,7 +41,6 @@ export function CompanyOnboarding() {
   const [loginContact, setLoginContact] = useState("");
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  // Instant demo redirect when ?demo=1
   useEffect(() => {
     if (searchParams.get("demo") === "1") {
       loginDemoCompany();
@@ -90,11 +87,10 @@ export function CompanyOnboarding() {
     }
     if (!loginContact.trim()) {
       setErrorMsg(
-        "Введите Email/телефон или нажмите «Войти в демо-аккаунт» ниже."
+        "Введите Email/телефон или нажмите «Войти в демо-аккаунт»."
       );
       return;
     }
-    // Create workspace session for quick sign-in on client-side prototype
     registerNewCompany({
       companyName: 'ТОО "СтройКомпания РК"',
       bin: "240140012345",
@@ -112,22 +108,19 @@ export function CompanyOnboarding() {
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 text-graphite-900 flex flex-col">
-      {/* Minimal Header */}
-      <header className="bg-white border-b border-graphite-200">
+    <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col">
+      <header className="bg-white border-b border-slate-200">
         <div className="max-w-5xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
           <Link href="/" className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-xl bg-navy-900 text-white flex items-center justify-center">
-              <HardHat className="w-5 h-5" />
+            <div className="w-8 h-8 rounded-lg bg-blue-600 text-white flex items-center justify-center">
+              <HardHat className="w-4 h-4" />
             </div>
-            <span className="text-base font-extrabold text-navy-950">
-              aBRIGADA <span className="text-sky-700 font-semibold">• PTO.kz</span>
-            </span>
+            <span className="text-base font-bold text-slate-900">aBRIGADA</span>
           </Link>
 
           <Link
             href="/"
-            className="inline-flex items-center gap-1.5 text-xs font-semibold text-graphite-600 hover:text-navy-950"
+            className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 hover:text-slate-900"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
             <span>На главную</span>
@@ -136,10 +129,8 @@ export function CompanyOnboarding() {
       </header>
 
       <main className="flex-1 max-w-5xl w-full mx-auto px-4 sm:px-6 py-8 sm:py-12 grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-        {/* Left: Form Card */}
-        <div className="lg:col-span-7 bg-white rounded-2xl border border-graphite-200 shadow-sm p-6 sm:p-8 space-y-6">
-          {/* Tabs: Register / Login */}
-          <div className="grid grid-cols-2 p-1 rounded-xl bg-graphite-100 text-xs font-bold">
+        <div className="lg:col-span-7 bg-white rounded-2xl border border-slate-200 p-6 sm:p-8 space-y-6">
+          <div className="grid grid-cols-2 p-1 rounded-xl bg-slate-100 text-xs font-semibold">
             <button
               type="button"
               onClick={() => {
@@ -148,8 +139,8 @@ export function CompanyOnboarding() {
               }}
               className={`py-2.5 rounded-lg transition-all ${
                 mode === "register"
-                  ? "bg-white text-navy-950 shadow-sm"
-                  : "text-graphite-600 hover:text-navy-950"
+                  ? "bg-white text-slate-900 shadow-xs"
+                  : "text-slate-600 hover:text-slate-900"
               }`}
             >
               Регистрация компании
@@ -162,8 +153,8 @@ export function CompanyOnboarding() {
               }}
               className={`py-2.5 rounded-lg transition-all ${
                 mode === "login"
-                  ? "bg-white text-navy-950 shadow-sm"
-                  : "text-graphite-600 hover:text-navy-950"
+                  ? "bg-white text-slate-900 shadow-xs"
+                  : "text-slate-600 hover:text-slate-900"
               }`}
             >
               Вход в кабинет
@@ -171,7 +162,7 @@ export function CompanyOnboarding() {
           </div>
 
           {errorMsg && (
-            <div className="px-3.5 py-2.5 rounded-xl bg-red-50 border border-red-200 text-xs font-semibold text-red-800">
+            <div className="px-3.5 py-2.5 rounded-xl bg-red-50 border border-red-200 text-xs font-medium text-red-700">
               {errorMsg}
             </div>
           )}
@@ -179,18 +170,18 @@ export function CompanyOnboarding() {
           {mode === "register" ? (
             <form onSubmit={handleRegister} className="space-y-4">
               <div>
-                <h1 className="text-xl font-extrabold text-navy-950">
-                  Создайте рабочее пространство вашей компании
+                <h1 className="text-xl font-bold text-slate-900">
+                  Создайте рабочее пространство компании
                 </h1>
-                <p className="text-xs text-graphite-500 mt-1">
-                  Данные строго изолированы по `companyId`. Вы сможете пригласить
-                  ПТО, бухгалтера, снабженца и прорабов сразу после входа.
+                <p className="text-xs text-slate-500 mt-1">
+                  Отдельный защищённый кабинет для вашей организации.
+                  Сотрудников можно пригласить сразу после входа.
                 </p>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
                 <div className="sm:col-span-2">
-                  <label className="block font-semibold text-graphite-700 mb-1">
+                  <label className="block font-semibold text-slate-700 mb-1">
                     Наименование компании *
                   </label>
                   <input
@@ -199,13 +190,13 @@ export function CompanyOnboarding() {
                     value={companyName}
                     onChange={(e) => setCompanyName(e.target.value)}
                     placeholder='Например: ТОО "КазСтройМонтаж"'
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-graphite-300 focus:border-navy-700 focus:outline-none"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 focus:border-blue-600 focus:outline-none"
                   />
                 </div>
 
                 <div>
-                  <label className="block font-semibold text-graphite-700 mb-1">
-                    БИН компании (12 цифр) *
+                  <label className="block font-semibold text-slate-700 mb-1">
+                    БИН (12 цифр) *
                   </label>
                   <input
                     type="text"
@@ -214,12 +205,12 @@ export function CompanyOnboarding() {
                     value={bin}
                     onChange={(e) => setBin(e.target.value.replace(/\D/g, ""))}
                     placeholder="240540012345"
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-graphite-300 font-mono focus:border-navy-700 focus:outline-none"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 tabular-nums focus:border-blue-600 focus:outline-none"
                   />
                 </div>
 
                 <div>
-                  <label className="block font-semibold text-graphite-700 mb-1">
+                  <label className="block font-semibold text-slate-700 mb-1">
                     Email или телефон *
                   </label>
                   <input
@@ -228,12 +219,12 @@ export function CompanyOnboarding() {
                     value={contact}
                     onChange={(e) => setContact(e.target.value)}
                     placeholder="pto@company.kz или +7 701..."
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-graphite-300 focus:border-navy-700 focus:outline-none"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 focus:border-blue-600 focus:outline-none"
                   />
                 </div>
 
                 <div>
-                  <label className="block font-semibold text-graphite-700 mb-1">
+                  <label className="block font-semibold text-slate-700 mb-1">
                     ФИО руководителя
                   </label>
                   <input
@@ -241,12 +232,12 @@ export function CompanyOnboarding() {
                     value={directorName}
                     onChange={(e) => setDirectorName(e.target.value)}
                     placeholder="Иванов А.С."
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-graphite-300 focus:border-navy-700 focus:outline-none"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 focus:border-blue-600 focus:outline-none"
                   />
                 </div>
 
                 <div>
-                  <label className="block font-semibold text-graphite-700 mb-1">
+                  <label className="block font-semibold text-slate-700 mb-1">
                     Город / адрес
                   </label>
                   <input
@@ -254,15 +245,14 @@ export function CompanyOnboarding() {
                     value={address}
                     onChange={(e) => setAddress(e.target.value)}
                     placeholder="г. Астана, пр. Мангилик Ел..."
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-graphite-300 focus:border-navy-700 focus:outline-none"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 focus:border-blue-600 focus:outline-none"
                   />
                 </div>
               </div>
 
-              {/* Tariff Selector */}
               <div className="space-y-2">
-                <label className="block text-xs font-semibold text-graphite-700">
-                  Выберите тариф подписки
+                <label className="block text-xs font-semibold text-slate-700">
+                  Тариф подписки (первые 3 дня бесплатно)
                 </label>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   {(["START", "BUSINESS"] as SubscriptionPlan[]).map((pId) => {
@@ -275,22 +265,22 @@ export function CompanyOnboarding() {
                         onClick={() => setPlan(pId)}
                         className={`text-left p-3.5 rounded-xl border transition-all ${
                           active
-                            ? "border-navy-900 bg-navy-50/70 ring-1 ring-navy-900"
-                            : "border-graphite-200 hover:border-graphite-300"
+                            ? "border-blue-600 bg-blue-50/40 ring-1 ring-blue-600/20"
+                            : "border-slate-200 hover:border-slate-300"
                         }`}
                       >
                         <div className="flex items-center justify-between">
-                          <span className="text-xs font-extrabold text-navy-950">
-                            {spec.name}
+                          <span className="text-xs font-bold text-slate-900">
+                            «{spec.name}»
                           </span>
-                          <span className="text-xs font-mono font-bold text-sky-800">
+                          <span className="text-xs font-bold text-blue-600 tabular-nums">
                             {spec.priceKzt.toLocaleString("ru-RU")} ₸/мес
                           </span>
                         </div>
-                        <p className="text-[11px] text-graphite-600 mt-1">
+                        <p className="text-[11px] text-slate-600 mt-1">
                           {pId === "START"
                             ? "До 2 объектов, до 5 сотрудников, АСР и АВР"
-                            : "Безлимит + Переплаты + ИИ-отчёты + Снабжение"}
+                            : "Безлимит + Переплаты + ИИ + Снабжение"}
                         </p>
                       </button>
                     );
@@ -298,28 +288,27 @@ export function CompanyOnboarding() {
                 </div>
               </div>
 
-              {/* Start Empty vs Demo Project */}
-              <label className="flex items-start gap-2.5 p-3 rounded-xl bg-slate-50 border border-graphite-200 cursor-pointer">
+              <label className="flex items-start gap-2.5 p-3 rounded-xl bg-slate-50 border border-slate-200 cursor-pointer">
                 <input
                   type="checkbox"
                   checked={includeDemoProject}
                   onChange={(e) => setIncludeDemoProject(e.target.checked)}
-                  className="mt-0.5 rounded border-graphite-300 text-navy-900"
+                  className="mt-0.5 rounded border-slate-300 text-blue-600"
                 />
                 <div className="text-xs">
-                  <div className="font-bold text-navy-950">
-                    Загрузить демо-проект для теста (разделы АС, ОВ, ВК)
+                  <div className="font-semibold text-slate-900">
+                    Загрузить тестовый объект (разделы АС, ОВ, ВК)
                   </div>
-                  <div className="text-[11px] text-graphite-500">
-                    Если не отмечать, вы попадёте в чистый кабинет с готовыми
-                    реквизитами вашей компании.
+                  <div className="text-[11px] text-slate-500">
+                    Без галочки откроется пустой кабинет с реквизитами вашей
+                    компании.
                   </div>
                 </div>
               </label>
 
               <button
                 type="submit"
-                className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-navy-900 hover:bg-navy-800 text-white text-sm font-bold shadow-sm transition-colors"
+                className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold transition-colors"
               >
                 <span>Создать кабинет компании</span>
                 <ArrowRight className="w-4 h-4" />
@@ -328,88 +317,75 @@ export function CompanyOnboarding() {
           ) : (
             <form onSubmit={handleLogin} className="space-y-4">
               <div>
-                <h1 className="text-xl font-extrabold text-navy-950">
-                  Вход в личный кабинет компании
+                <h1 className="text-xl font-bold text-slate-900">
+                  Вход в личный кабинет
                 </h1>
-                <p className="text-xs text-graphite-500 mt-1">
-                  Введите рабочий email/телефон вашей учётной записи или
-                  попробуйте платформу в демо-режиме.
+                <p className="text-xs text-slate-500 mt-1">
+                  Введите рабочий email или телефон компании либо откройте
+                  готовый демо-аккаунт справа.
                 </p>
               </div>
 
-              <div className="space-y-3 text-xs">
-                <div>
-                  <label className="block font-semibold text-graphite-700 mb-1">
-                    Email или телефон
-                  </label>
-                  <input
-                    type="text"
-                    value={loginContact}
-                    onChange={(e) => setLoginContact(e.target.value)}
-                    placeholder="pto@company.kz или +7 701 000 00 00"
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-graphite-300 focus:border-navy-700 focus:outline-none"
-                  />
-                </div>
+              <div className="text-xs">
+                <label className="block font-semibold text-slate-700 mb-1">
+                  Email или телефон
+                </label>
+                <input
+                  type="text"
+                  value={loginContact}
+                  onChange={(e) => setLoginContact(e.target.value)}
+                  placeholder="pto@company.kz или +7 701 000 00 00"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 focus:border-blue-600 focus:outline-none"
+                />
               </div>
 
               <button
                 type="submit"
-                className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-navy-900 hover:bg-navy-800 text-white text-sm font-bold shadow-sm transition-colors"
+                className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold transition-colors"
               >
                 <span>Войти в кабинет</span>
                 <ArrowRight className="w-4 h-4" />
               </button>
-
-              <div className="text-center text-[11px] text-graphite-500">
-                Или используйте{" "}
-                <Link
-                  href="/auth"
-                  className="text-navy-900 font-semibold underline"
-                >
-                  вход по логину/паролю SQLite
-                </Link>
-              </div>
             </form>
           )}
         </div>
 
-        {/* Right: 1-Click Demo Account Card + SaaS Highlights */}
+        {/* Right: Clean Demo Card */}
         <div className="lg:col-span-5 space-y-4">
-          <div className="rounded-2xl bg-navy-950 text-white p-6 shadow-lg space-y-4">
-            <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/10 text-sky-300 text-[11px] font-bold">
+          <div className="rounded-2xl bg-white border border-blue-200 p-6 space-y-4 shadow-xs">
+            <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-blue-50 text-blue-700 text-[11px] font-semibold">
               <Sparkles className="w-3.5 h-3.5" />
-              <span>Мгновенный тест без заполнения</span>
+              <span>Быстрый тест без регистрации</span>
             </div>
-            <h2 className="text-lg font-extrabold leading-snug">
-              Войти в демо-аккаунт (Тариф «Бизнес»)
+            <h2 className="text-lg font-bold text-slate-900 leading-snug">
+              Войти в демо-аккаунт
             </h2>
-            <p className="text-xs text-navy-200 leading-relaxed">
-              Внутри уже настроен реальный объект в РК с разделами{" "}
-              <strong className="text-white">АС, ОВ и ВК</strong>, привязанными
-              чертежами РП, сертификатами, примерами переплат в тенге и
-              5-этапным модулем «Снабжение».
+            <p className="text-xs text-slate-600 leading-relaxed">
+              Готовый строительный объект в Казахстане с разделами{" "}
+              <strong className="text-slate-900">АС, ОВ и ВК</strong>,
+              примерами переплат в тенге, готовыми АСР и приёмкой материалов.
             </p>
             <button
               type="button"
               onClick={handleDemoLogin}
-              className="w-full inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-white hover:bg-sky-50 text-navy-950 text-sm font-bold shadow-sm transition-colors"
+              className="w-full inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold transition-colors"
             >
-              <Play className="w-4 h-4 text-sky-700 fill-sky-700" />
+              <Play className="w-4 h-4 fill-white" />
               <span>Войти в демо-аккаунт</span>
             </button>
           </div>
 
-          <div className="rounded-2xl bg-white border border-graphite-200 p-5 space-y-3">
-            <div className="flex items-center gap-2 text-xs font-bold text-navy-950">
+          <div className="rounded-2xl bg-white border border-slate-200 p-5 space-y-3">
+            <div className="flex items-center gap-2 text-xs font-bold text-slate-900">
               <ShieldCheck className="w-4 h-4 text-emerald-600" />
-              <span>Что вы получите сразу после регистрации</span>
+              <span>Что доступно после регистрации</span>
             </div>
-            <ul className="space-y-2 text-xs text-graphite-600">
+            <ul className="space-y-2 text-xs text-slate-600">
               {[
-                "Личный кабинет с карточкой компании (БИН, реквизиты, директор)",
-                "Приглашение сотрудников с ролями: Руководитель, ПТО, Бухгалтер, Снабженец, Прораб, Подрядчик",
-                "Веб-версия для офиса + мобильное приложение (PWA) для стройплощадки",
-                "Совместимость с выгрузками смет SANA (Приложение 3-1 РК)",
+                "Приглашение сотрудников: Руководитель, ПТО, Бухгалтер, Снабженец, Прораб, Подрядчик",
+                "Загрузка смет SANA (Excel/PDF) и рабочих проектов РП любых марок",
+                "Веб-версия для офиса и мобильное приложение для стройплощадки",
+                "Смена тарифа («Старт» 5 000 ₸ ↔ «Бизнес» 10 000 ₸) в любой момент",
               ].map((item) => (
                 <li key={item} className="flex items-start gap-2">
                   <Check className="w-3.5 h-3.5 text-emerald-600 mt-0.5 shrink-0" />
@@ -417,21 +393,6 @@ export function CompanyOnboarding() {
                 </li>
               ))}
             </ul>
-            <div className="pt-2 border-t border-graphite-100 flex items-center gap-2 text-[11px] text-graphite-500">
-              <Building2 className="w-3.5 h-3.5 text-navy-700 shrink-0" />
-              <span>
-                Смена тарифа («Старт» 5 000 ₸ ↔ «Бизнес» 10 000 ₸) доступна в 1
-                клик
-              </span>
-            </div>
-          </div>
-
-          <div className="rounded-2xl bg-emerald-50/70 border border-emerald-200 p-4 flex items-center gap-2.5 text-xs text-emerald-900">
-            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-            <span>
-              Все модули (ЭДО, AI-студия, трекер, аудит смет) также доступны из
-              единого кабинета.
-            </span>
           </div>
         </div>
       </main>
