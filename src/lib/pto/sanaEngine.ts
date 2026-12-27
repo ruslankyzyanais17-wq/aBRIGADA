@@ -17,16 +17,62 @@ import {
   extractRealTextRowsFromPdf,
 } from "./pdfRealEngine";
 
+/**
+ * Extracts one or more separate numeric values from a cell string.
+ * Handles Russian space-grouped thousands ("1 413,56" -> [1413.56])
+ * WITHOUT gluing two adjacent columns ("1413.562 469" -> [1413.562, 469]).
+ */
+function extractNumericTokens(v: unknown): number[] {
+  if (typeof v === "number" && Number.isFinite(v)) return [v];
+  if (typeof v !== "string") return [];
+
+  const normalized = v.replace(/\u00a0/g, " ").trim();
+  if (!normalized) return [];
+
+  // Split first by 2+ spaces, tabs, newlines, or slash
+  const chunks = normalized.split(/(?:\s{2,}|\t|\r?\n)+/).filter(Boolean);
+  const out: number[] = [];
+
+  for (const chunk of chunks) {
+    // If there's a decimal number followed by whitespace and another number (e.g. "1413.562 469"),
+    // split between the decimal part and the next number!
+    const subParts = chunk.split(/(?<=\d[.,]\d+)\s+(?=\d)/);
+    for (const part of subParts) {
+      // Check if remaining space-separated tokens look like Russian thousands ("1 413,56" or "12 500")
+      // vs two separate numbers ("14 469" where second group is not 3 digits or first has 4+ digits)
+      const tokens = part.trim().split(/\s+/);
+      let acc = "";
+      for (let i = 0; i < tokens.length; i += 1) {
+        const tok = tokens[i];
+        const prev = i > 0 ? tokens[i - 1] : "";
+        const isThousandContinuation =
+          acc.length > 0 &&
+          /^\d{3}(?:[.,]\d+)?$/.test(tok) &&
+          /^\d{1,3}$/.test(prev);
+
+        if (isThousandContinuation) {
+          acc += tok;
+        } else {
+          if (acc) {
+            const n = Number(acc.replace(",", ".").replace(/[^0-9.-]/g, ""));
+            if (Number.isFinite(n)) out.push(n);
+          }
+          acc = tok;
+        }
+      }
+      if (acc) {
+        const n = Number(acc.replace(",", ".").replace(/[^0-9.-]/g, ""));
+        if (Number.isFinite(n)) out.push(n);
+      }
+    }
+  }
+
+  return out;
+}
+
 function parseNum(v: unknown): number {
-  if (typeof v === "number" && Number.isFinite(v)) return v;
-  if (typeof v !== "string") return 0;
-  const cleaned = v
-    .replace(/\u00a0/g, " ")
-    .replace(/\s+/g, "")
-    .replace(",", ".")
-    .replace(/[^0-9.-]/g, "");
-  const n = Number(cleaned);
-  return Number.isFinite(n) ? n : 0;
+  const nums = extractNumericTokens(v);
+  return nums.length > 0 ? nums[0] : 0;
 }
 
 export function classifySanaKind(normCode: string, name: string): SanaItemKind {
@@ -326,10 +372,38 @@ export async function parseSanaEstimateFile(
         }
 
         const name = cells[cName] || "";
-        let qty = parseNum(row[cQty]);
-        // Fallback: check adjacent numeric cell if cQty was empty
+        // Unpack numeric cells safely — if qty cell contains "1413.562 469", split cleanly into qty + price!
+        const qtyTokens = extractNumericTokens(row[cQty]);
+        let qty = qtyTokens[0] ?? 0;
+        let unitPrice = parseNum(row[cPrice]);
+        let total = parseNum(row[cTotal]);
+
+        if (qtyTokens.length >= 2 && unitPrice <= 0) {
+          unitPrice = qtyTokens[1];
+          if (qtyTokens.length >= 3 && total <= 0) {
+            total = qtyTokens[2];
+          }
+        }
+
+        // Fallback: check adjacent numeric cells after unit column if cQty was empty
         if (qty <= 0 && cUnit >= 0 && row[cUnit + 1] !== undefined) {
-          qty = parseNum(row[cUnit + 1]);
+          const adjTokens = extractNumericTokens(row[cUnit + 1]);
+          qty = adjTokens[0] ?? 0;
+          if (adjTokens.length >= 2 && unitPrice <= 0) {
+            unitPrice = adjTokens[1];
+          }
+        }
+
+        // If price cell itself held "469 662960", unpack cleanly
+        const priceTokens = extractNumericTokens(row[cPrice]);
+        if (priceTokens.length >= 2 && total <= 0) {
+          unitPrice = priceTokens[0];
+          total = priceTokens[1];
+        }
+
+        // Recompute total if missing or obviously inconsistent when price & qty exist
+        if (qty > 0 && unitPrice > 0 && total <= 0) {
+          total = Math.round(qty * unitPrice);
         }
 
         if (name.length < 3 || qty <= 0) continue;
@@ -349,8 +423,8 @@ export async function parseSanaEstimateFile(
           name,
           unit: cells[cUnit] || "шт",
           qty,
-          unitPrice: parseNum(row[cPrice]),
-          total: parseNum(row[cTotal]),
+          unitPrice,
+          total,
           originCountry: cells[cCountry] || "Казахстан",
         });
         seq += 1;
@@ -394,7 +468,7 @@ export async function parseSanaEstimateFile(
           );
           const name = nameParts.join(" ").trim();
           const nums = rightCells
-            .map((c) => parseNum(c))
+            .flatMap((c) => extractNumericTokens(c))
             .filter((n) => n > 0);
           const qty = nums[0] ?? 0;
           const unitPrice = nums.length >= 2 ? nums[1] : 0;
@@ -417,12 +491,14 @@ export async function parseSanaEstimateFile(
 
         // Strategy B: Regex extraction from full horizontal line
         const m = line.match(
-          /(?:^|\s)(\d{3,4}-\d{3,4}-\d{3,4})?\s*([А-ЯЁA-Z][^0-9\n]{4,140}?)\s+(м3|м³|м2|м²|т|тн|кг|шт|м|п\.?м\.?|компл\.?|100\s*м2|1000\s*шт)\s+([\d\s.,]+)(?:\s+([\d\s.,]+))?(?:\s+([\d\s.,]+))?/i
+          /(?:^|\s)(\d{3,4}-\d{3,4}-\d{3,4})?\s*([А-ЯЁA-Z][^0-9\n]{4,140}?)\s+(м3|м³|м2|м²|т|тн|кг|шт|м|п\.?м\.?|компл\.?|100\s*м2|1000\s*шт)\s+(.+)$/i
         );
         if (m) {
-          const qty = parseNum(m[4]);
-          const price = parseNum(m[5]);
-          const total = parseNum(m[6]);
+          const tailNums = extractNumericTokens(m[4]).filter((n) => n > 0);
+          const qty = tailNums[0] ?? 0;
+          const price = tailNums.length >= 2 ? tailNums[1] : 0;
+          const total =
+            tailNums.length >= 3 ? tailNums[2] : Math.round(qty * price);
           if (qty > 0) {
             pushParsedItem({
               seq,
