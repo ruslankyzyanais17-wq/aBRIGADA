@@ -1,16 +1,6 @@
-import React, { Suspense } from "react";
-import { FileManager } from "@/components/drive/FileManager";
+import React from "react";
+import { SaasLandingPage } from "@/components/saas/SaasLandingPage";
 
-export default function DashboardPage() {
-  return (
-    <Suspense
-      fallback={
-        <div className="py-16 text-center text-sm text-graphite-500">
-          Загрузка файлового менеджера...
-        </div>
-      }
-    >
-      <FileManager />
-    </Suspense>
-  );
+export default function HomeLandingPage() {
+  return <SaasLandingPage />;
 }

@@ -1,23 +1,28 @@
 "use client";
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
 import {
   AlertTriangle,
   Building2,
   CheckCircle2,
+  Crown,
   Download,
   FileCheck2,
   FileSpreadsheet,
   FileText,
   FolderPlus,
   HardHat,
+  Laptop,
   Layers,
   Loader2,
   Package,
   Plus,
   RotateCcw,
   Scale,
+  Smartphone,
   Upload,
+  UserCircle2,
 } from "lucide-react";
 import {
   PTO_ROLE_LABELS,
@@ -30,10 +35,17 @@ import {
   PtoWorkspaceState,
   STANDARD_DISCIPLINE_MARKS,
 } from "@/lib/pto/types";
+import { createInitialPtoDemoState } from "@/lib/pto/demoSeed";
 import {
-  PTO_STORAGE_KEY,
-  createInitialPtoDemoState,
-} from "@/lib/pto/demoSeed";
+  SAAS_PLANS,
+  SaasCompanyAccount,
+  SubscriptionPlan,
+  buildCleanProjectRecord,
+  createDemoCompanyAccount,
+  loadSaasCompany,
+  logoutSaasCompany,
+  saveSaasCompany,
+} from "@/lib/pto/companyStore";
 import {
   calculateAvrRk,
   computePtoFinancialAnalytics,
@@ -51,8 +63,15 @@ import {
   AccountingOverpaymentsTab,
   SupplyChainRoleTab,
 } from "./PtoSupplyAndAccountingTabs";
+import { CompanyProfileBillingTab } from "./CompanyProfileBillingTab";
 
-type PtoTabId = "project" | "estimates" | "docs" | "overpayments" | "supply";
+type PtoTabId =
+  | "project"
+  | "estimates"
+  | "docs"
+  | "overpayments"
+  | "supply"
+  | "profile";
 
 function fmtKzt(n: number): string {
   return new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 0 }).format(
@@ -61,16 +80,45 @@ function fmtKzt(n: number): string {
 }
 
 export function PtoSanaWorkspace() {
-  const [state, setState] = useState<PtoWorkspaceState>(() =>
-    createInitialPtoDemoState()
+  const router = useRouter();
+  const [company, setCompany] = useState<SaasCompanyAccount>(() =>
+    createDemoCompanyAccount()
   );
   const [hydrated, setHydrated] = useState(false);
+  const [mobilePreviewMode, setMobilePreviewMode] = useState(false);
 
   const [activeTab, setActiveTab] = useState<PtoTabId>("estimates");
   const [activeRole, setActiveRole] = useState<PtoUserRole>("PTO");
   const [selectedBuildingId, setSelectedBuildingId] = useState<string>("all");
   const [selectedDisciplineId, setSelectedDisciplineId] =
     useState<string>("all");
+
+  // Derived active project state for current companyId
+  const activeProjectRecord = useMemo(() => {
+    return (
+      company.projects.find((p) => p.id === company.activeProjectId) ??
+      company.projects[0]
+    );
+  }, [company.activeProjectId, company.projects]);
+
+  const state = activeProjectRecord.state;
+
+  const setState: React.Dispatch<React.SetStateAction<PtoWorkspaceState>> = (
+    updater
+  ) => {
+    setCompany((prev) => {
+      const targetId = prev.activeProjectId || prev.projects[0]?.id;
+      return {
+        ...prev,
+        projects: prev.projects.map((p) => {
+          if (p.id !== targetId) return p;
+          const nextState =
+            typeof updater === "function" ? updater(p.state) : updater;
+          return { ...p, state: nextState };
+        }),
+      };
+    });
+  };
 
   // Selection of completed items per subsection for 1-click ASR
   const [checkedItems, setCheckedItems] = useState<Record<string, boolean>>({});
@@ -106,30 +154,131 @@ export function PtoSanaWorkspace() {
   const [exportingAvrPdf, setExportingAvrPdf] = useState(false);
   const avrPrintRef = useRef<HTMLDivElement>(null);
 
-  // Hydrate persisted workspace
+  // Hydrate persisted multi-tenant company workspace
   useEffect(() => {
-    try {
-      const raw = window.localStorage.getItem(PTO_STORAGE_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw) as PtoWorkspaceState;
-        if (parsed?.project?.name && Array.isArray(parsed.disciplines)) {
-          setState(parsed);
-        }
-      }
-    } catch {
-      // Fallback to demo seed
+    const stored = loadSaasCompany();
+    if (stored) {
+      setCompany(stored);
     }
     setHydrated(true);
   }, []);
 
   useEffect(() => {
     if (!hydrated) return;
-    try {
-      window.localStorage.setItem(PTO_STORAGE_KEY, JSON.stringify(state));
-    } catch {
-      // Ignore quota
+    saveSaasCompany(company);
+  }, [hydrated, company]);
+
+  // Company-level handlers
+  const handleSelectProject = (projectId: string) => {
+    setCompany((prev) => ({ ...prev, activeProjectId: projectId }));
+    setCheckedItems({});
+    setSelectedBuildingId("all");
+    setSelectedDisciplineId("all");
+    const target = company.projects.find((p) => p.id === projectId);
+    if (target) {
+      const subIds = target.state.disciplines.flatMap((d) =>
+        d.sections.flatMap((s) => s.subsections.map((sub) => sub.id))
+      );
+      setSelectedAvrSubIds(subIds.slice(0, 6));
     }
-  }, [hydrated, state]);
+  };
+
+  const handleCreateEmptyProject = (name: string, address: string) => {
+    const planSpec = SAAS_PLANS[company.plan];
+    if (company.projects.length >= planSpec.maxProjects) return;
+    const rec = buildCleanProjectRecord({
+      projectName: name,
+      address,
+      companyName: company.companyName,
+      bin: company.bin,
+      companyAddress: company.address,
+      directorName: company.directorName,
+    });
+    setCompany((prev) => ({
+      ...prev,
+      projects: [rec, ...prev.projects],
+      activeProjectId: rec.id,
+    }));
+    setCheckedItems({});
+    setSelectedBuildingId("all");
+    setSelectedDisciplineId("all");
+    setSelectedAvrSubIds([]);
+    setActiveTab("estimates");
+  };
+
+  const handleLoadDemoProject = () => {
+    const planSpec = SAAS_PLANS[company.plan];
+    if (company.projects.length >= planSpec.maxProjects) return;
+    const demoRec = {
+      id: `proj-demo-${Date.now()}`,
+      createdAt: new Date().toISOString(),
+      isDemo: true,
+      state: createInitialPtoDemoState(),
+    };
+    setCompany((prev) => ({
+      ...prev,
+      projects: [demoRec, ...prev.projects],
+      activeProjectId: demoRec.id,
+    }));
+    setCheckedItems({});
+    setSelectedBuildingId("all");
+    setSelectedDisciplineId("all");
+    setSelectedAvrSubIds([
+      "sub-as-pit",
+      "sub-as-fl2000",
+      "sub-ov-p1",
+      "sub-vk-v1k1",
+    ]);
+    setActiveTab("estimates");
+  };
+
+  const handleChangePlan = (nextPlan: SubscriptionPlan) => {
+    setCompany((prev) => ({ ...prev, plan: nextPlan }));
+  };
+
+  const handleUpdateCompanyInfo = (patch: {
+    companyName?: string;
+    bin?: string;
+    address?: string;
+    directorName?: string;
+    contact?: string;
+  }) => {
+    setCompany((prev) => ({ ...prev, ...patch }));
+  };
+
+  const handleInviteMember = (input: {
+    fullName: string;
+    contact: string;
+    role: PtoUserRole;
+  }) => {
+    const planSpec = SAAS_PLANS[company.plan];
+    if (company.members.length >= planSpec.maxUsers) return;
+    setCompany((prev) => ({
+      ...prev,
+      members: [
+        ...prev.members,
+        {
+          id: `mem-${Date.now()}`,
+          fullName: input.fullName,
+          contact: input.contact,
+          role: input.role,
+          invitedAt: new Date().toLocaleDateString("ru-RU"),
+        },
+      ],
+    }));
+  };
+
+  const handleRemoveMember = (memberId: string) => {
+    setCompany((prev) => ({
+      ...prev,
+      members: prev.members.filter((m) => m.id !== memberId || m.isOwner),
+    }));
+  };
+
+  const handleLogoutToLanding = () => {
+    logoutSaasCompany();
+    router.push("/");
+  };
 
   const analytics = useMemo(() => computePtoFinancialAnalytics(state), [state]);
 
@@ -581,31 +730,40 @@ export function PtoSanaWorkspace() {
     mobileLabel: string;
     icon: React.ComponentType<{ className?: string }>;
     badge?: string;
+    businessOnly?: boolean;
   }> = [
     {
       id: "project",
-      label: "1. Объект и стороны",
-      mobileLabel: "Объект",
+      label: "Объекты и паспорт",
+      mobileLabel: "Объекты",
       icon: Building2,
     },
     {
       id: "estimates",
-      label: "2. Сметы SANA & РП",
-      mobileLabel: "Сметы",
+      label: "Смета SANA / АСР",
+      mobileLabel: "Смета/АСР",
       icon: Layers,
       badge: String(state.disciplines.length),
     },
     {
       id: "docs",
-      label: "3. АСР & Сводный АВР",
+      label: "Пакеты АСР & АВР",
       mobileLabel: "АСР/АВР",
       icon: FileCheck2,
       badge: String(state.asrPackages.length),
     },
     {
+      id: "supply",
+      label: "Снабжение (RBAC)",
+      mobileLabel: "Снабжение",
+      icon: Package,
+      badge: String(state.supplyRequests.length),
+      businessOnly: true,
+    },
+    {
       id: "overpayments",
-      label: "4. Переплаты & ИИ",
-      mobileLabel: "Переплаты",
+      label: "Аналитика и переплаты",
+      mobileLabel: "Аналитика",
       icon: Scale,
       badge:
         analytics.totalLossRiskKzt > 0
@@ -613,16 +771,36 @@ export function PtoSanaWorkspace() {
           : undefined,
     },
     {
-      id: "supply",
-      label: "5. Снабжение (RBAC)",
-      mobileLabel: "Снабж.",
-      icon: Package,
-      badge: String(state.supplyRequests.length),
+      id: "profile",
+      label: "Профиль и тариф",
+      mobileLabel: "Профиль",
+      icon: UserCircle2,
     },
   ];
 
+  // Exact 5-item Mobile PWA Bottom Nav: Объекты | Смета / АСР | Снабжение | Аналитика | Профиль
+  const mobileBottomTabs: Array<{
+    id: PtoTabId;
+    label: string;
+    icon: React.ComponentType<{ className?: string }>;
+  }> = [
+    { id: "project", label: "Объекты", icon: Building2 },
+    { id: "estimates", label: "Смета/АСР", icon: Layers },
+    { id: "supply", label: "Снабжение", icon: Package },
+    { id: "overpayments", label: "Аналитика", icon: Scale },
+    { id: "profile", label: "Профиль", icon: UserCircle2 },
+  ];
+
+  const currentPlanSpec = SAAS_PLANS[company.plan];
+
   return (
-    <div className="space-y-4 pb-20 md:pb-6">
+    <div
+      className={
+        mobilePreviewMode
+          ? "max-w-[430px] mx-auto border-[6px] border-navy-950 rounded-[32px] bg-slate-50 shadow-2xl overflow-hidden relative min-h-[760px] flex flex-col"
+          : "flex flex-col lg:flex-row gap-5 pb-20 md:pb-6 items-start"
+      }
+    >
       {/* Hidden File Inputs for SANA & Blueprint PDF */}
       <input
         ref={sanaUploadRef}
@@ -651,101 +829,242 @@ export function PtoSanaWorkspace() {
         }}
       />
 
-      {/* Mobile-First Top Banner */}
-      <div className="bg-navy-950 text-white rounded-2xl p-4 sm:p-5 shadow-md space-y-3">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-sky-400/20 text-sky-200 text-[10.5px] font-bold">
-                <HardHat className="w-3 h-3" />
-                ПТО РК • SANA • PWA
+      {/* ==================== DESKTOP LEFT SAAS SIDEBAR ==================== */}
+      {!mobilePreviewMode && (
+        <aside className="hidden lg:flex flex-col w-60 shrink-0 sticky top-20 bg-white rounded-2xl border border-graphite-200 shadow-sm overflow-hidden print:hidden">
+          {/* Company Header */}
+          <div className="p-4 bg-navy-950 text-white space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white/15 text-sky-200 text-[10px] font-bold">
+                <Crown className="w-3 h-3 text-amber-300" />
+                Тариф «{currentPlanSpec.name}»
               </span>
-              <span className="text-[11px] text-navy-200">
-                Договор {state.project.contractNumber} от{" "}
-                {state.project.contractDate}
+              <span className="text-[10px] font-mono text-navy-200">
+                {currentPlanSpec.priceKzt.toLocaleString("ru-RU")} ₸
               </span>
             </div>
-            <h1 className="text-base sm:text-xl font-bold mt-1 leading-snug">
-              {state.project.name}
-            </h1>
-            <p className="text-xs text-navy-200 mt-0.5">
-              {state.project.address} • Заказчик: {state.project.customer.name}{" "}
-              • Генподрядчик: {state.project.contractor.name}
-            </p>
+            <div className="text-xs font-bold leading-snug truncate">
+              {company.companyName}
+            </div>
+            <div className="text-[10.5px] font-mono text-navy-200">
+              БИН {company.bin}
+            </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
-            {analytics.totalLossRiskKzt > 0 && (
-              <button
-                type="button"
-                onClick={() => setActiveTab("overpayments")}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-red-600 hover:bg-red-500 text-white text-xs font-bold shadow-sm transition-colors"
-              >
-                <AlertTriangle className="w-3.5 h-3.5" />
-                <span>Переплаты: +{fmtKzt(analytics.totalLossRiskKzt)} ₸</span>
-              </button>
-            )}
-
+          {/* Multi-Project Switcher */}
+          <div className="p-3 border-b border-graphite-100 space-y-1.5">
+            <label className="block text-[10px] font-bold uppercase tracking-wider text-graphite-500">
+              Объект строительства
+            </label>
             <select
-              value={activeRole}
-              onChange={(e) => setActiveRole(e.target.value as PtoUserRole)}
-              aria-label="Активная роль RBAC"
-              className="px-2.5 py-1.5 rounded-xl bg-white/10 border border-white/20 text-xs font-semibold text-white focus:outline-none"
+              value={company.activeProjectId}
+              onChange={(e) => handleSelectProject(e.target.value)}
+              className="w-full px-2.5 py-1.5 rounded-lg border border-graphite-300 bg-white text-xs font-semibold text-navy-950 truncate"
             >
-              {(Object.keys(PTO_ROLE_LABELS) as PtoUserRole[]).map((r) => (
-                <option key={r} value={r} className="text-navy-950 bg-white">
-                  Роль: {PTO_ROLE_LABELS[r].label}
+              {company.projects.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.state.project.name}
                 </option>
               ))}
             </select>
+          </div>
 
+          {/* Sidebar Navigation */}
+          <nav className="p-2 space-y-1 flex-1">
+            {tabs.map((tab) => {
+              const Icon = tab.icon;
+              const active = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setActiveTab(tab.id)}
+                  className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl text-xs font-semibold transition-colors ${
+                    active
+                      ? "bg-navy-900 text-white shadow-sm"
+                      : "text-graphite-700 hover:bg-graphite-100 hover:text-navy-950"
+                  }`}
+                >
+                  <span className="inline-flex items-center gap-2 min-w-0">
+                    <Icon className="w-4 h-4 shrink-0" />
+                    <span className="truncate">{tab.label}</span>
+                  </span>
+                  {tab.badge && (
+                    <span
+                      className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${
+                        tab.id === "overpayments"
+                          ? "bg-red-600 text-white"
+                          : active
+                          ? "bg-white/20 text-white"
+                          : "bg-graphite-100 text-graphite-700"
+                      }`}
+                    >
+                      {tab.badge}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </nav>
+
+          {/* Desktop -> Mobile Preview Switch */}
+          <div className="p-3 border-t border-graphite-100 bg-slate-50 space-y-2">
             <button
               type="button"
-              onClick={handleResetDemo}
-              title="Сбросить к демо-данным Кокшетау ТБО"
-              className="p-2 rounded-xl bg-white/10 hover:bg-white/20 text-navy-200 hover:text-white"
+              onClick={() => setMobilePreviewMode(true)}
+              className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-white border border-graphite-200 hover:border-navy-400 text-[11px] font-bold text-navy-950 transition-colors"
             >
-              <RotateCcw className="w-4 h-4" />
+              <Smartphone className="w-3.5 h-3.5 text-sky-700" />
+              <span>Открыть мобильный PWA</span>
             </button>
           </div>
-        </div>
+        </aside>
+      )}
 
-        {/* Desktop Tab Strip */}
-        <div className="hidden md:flex flex-wrap items-center gap-1.5 pt-1 border-t border-white/10">
-          {tabs.map((tab) => {
-            const Icon = tab.icon;
-            const active = activeTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setActiveTab(tab.id)}
-                className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold transition-colors ${
-                  active
-                    ? "bg-white text-navy-950 shadow-sm"
-                    : "text-navy-100 hover:bg-white/10"
-                }`}
-              >
-                <Icon className="w-3.5 h-3.5" />
-                <span>{tab.label}</span>
-                {tab.badge && (
-                  <span
-                    className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold ${
-                      tab.id === "overpayments"
-                        ? "bg-red-600 text-white"
-                        : active
-                        ? "bg-navy-100 text-navy-900"
-                        : "bg-white/15 text-white"
-                    }`}
-                  >
-                    {tab.badge}
+      {/* ==================== MAIN CONTENT AREA ==================== */}
+      <div
+        className={`flex-1 min-w-0 w-full space-y-4 ${
+          mobilePreviewMode ? "p-3 pb-20 overflow-y-auto flex-1" : ""
+        }`}
+      >
+        {/* Top Context Banner */}
+        <div className="bg-navy-950 text-white rounded-2xl p-4 sm:p-5 shadow-md space-y-3">
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-sky-400/20 text-sky-200 text-[10.5px] font-bold">
+                  <HardHat className="w-3 h-3" />
+                  {company.companyName} • {currentPlanSpec.name}
+                </span>
+                <span className="text-[11px] text-navy-200">
+                  Договор {state.project.contractNumber} от{" "}
+                  {state.project.contractDate}
+                </span>
+              </div>
+              <h1 className="text-base sm:text-xl font-bold mt-1 leading-snug">
+                {state.project.name}
+              </h1>
+              <p className="text-xs text-navy-200 mt-0.5">
+                {state.project.address} • Заказчик:{" "}
+                {state.project.customer.name} • Генподрядчик:{" "}
+                {state.project.contractor.name}
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {analytics.totalLossRiskKzt > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setActiveTab("overpayments")}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-red-600 hover:bg-red-500 text-white text-xs font-bold shadow-sm transition-colors"
+                >
+                  <AlertTriangle className="w-3.5 h-3.5" />
+                  <span>
+                    Переплаты: +{fmtKzt(analytics.totalLossRiskKzt)} ₸
                   </span>
+                </button>
+              )}
+
+              <select
+                value={activeRole}
+                onChange={(e) => setActiveRole(e.target.value as PtoUserRole)}
+                aria-label="Активная роль RBAC"
+                className="px-2.5 py-1.5 rounded-xl bg-white/10 border border-white/20 text-xs font-semibold text-white focus:outline-none"
+              >
+                {(Object.keys(PTO_ROLE_LABELS) as PtoUserRole[]).map((r) => (
+                  <option key={r} value={r} className="text-navy-950 bg-white">
+                    Роль: {PTO_ROLE_LABELS[r].label}
+                  </option>
+                ))}
+              </select>
+
+              <button
+                type="button"
+                onClick={() => setMobilePreviewMode((v) => !v)}
+                title={
+                  mobilePreviewMode
+                    ? "Вернуться в веб-версию (Desktop)"
+                    : "Посмотреть мобильный режим PWA"
+                }
+                className="hidden md:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 text-xs font-semibold text-white"
+              >
+                {mobilePreviewMode ? (
+                  <>
+                    <Laptop className="w-3.5 h-3.5 text-sky-300" />
+                    <span>Веб-версия</span>
+                  </>
+                ) : (
+                  <>
+                    <Smartphone className="w-3.5 h-3.5 text-sky-300" />
+                    <span>PWA</span>
+                  </>
                 )}
               </button>
-            );
-          })}
+
+              <button
+                type="button"
+                onClick={handleResetDemo}
+                title="Сбросить текущий объект к демо-данным (АС, ОВ, ВК)"
+                className="p-2 rounded-xl bg-white/10 hover:bg-white/20 text-navy-200 hover:text-white"
+              >
+                <RotateCcw className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+
+          {/* Tablet Tab Strip (md to lg) */}
+          {!mobilePreviewMode && (
+            <div className="hidden md:flex lg:hidden flex-wrap items-center gap-1.5 pt-1 border-t border-white/10">
+              {tabs.map((tab) => {
+                const Icon = tab.icon;
+                const active = activeTab === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setActiveTab(tab.id)}
+                    className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold transition-colors ${
+                      active
+                        ? "bg-white text-navy-950 shadow-sm"
+                        : "text-navy-100 hover:bg-white/10"
+                    }`}
+                  >
+                    <Icon className="w-3.5 h-3.5" />
+                    <span>{tab.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {/* Quick 1-tap Mobile ASR / AVR sub-switch when in Estimates or Docs */}
+          {(mobilePreviewMode || activeTab === "estimates" || activeTab === "docs") && (
+            <div className="flex md:hidden items-center gap-1.5 pt-1 border-t border-white/10">
+              <button
+                type="button"
+                onClick={() => setActiveTab("estimates")}
+                className={`flex-1 py-1.5 rounded-lg text-[11px] font-bold ${
+                  activeTab === "estimates"
+                    ? "bg-white text-navy-950"
+                    : "bg-white/10 text-navy-100"
+                }`}
+              >
+                Смета и РП
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab("docs")}
+                className={`flex-1 py-1.5 rounded-lg text-[11px] font-bold ${
+                  activeTab === "docs"
+                    ? "bg-white text-navy-950"
+                    : "bg-white/10 text-navy-100"
+                }`}
+              >
+                Пакеты АСР ({state.asrPackages.length}) & АВР
+              </button>
+            </div>
+          )}
         </div>
-      </div>
 
       {uploadingBanner && (
         <div className="px-4 py-2.5 rounded-xl bg-sky-50 border border-sky-200 text-xs font-semibold text-sky-900">
@@ -2272,6 +2591,8 @@ export function PtoSanaWorkspace() {
         <AccountingOverpaymentsTab
           state={state}
           analytics={analytics}
+          plan={company.plan}
+          onUpgradeToBusiness={() => handleChangePlan("BUSINESS")}
           onAddInvoice={handleAddInvoice}
           onDeleteInvoice={handleDeleteInvoice}
           onAddCertificate={handleAddCertificate}
@@ -2279,14 +2600,57 @@ export function PtoSanaWorkspace() {
         />
       )}
 
-      {/* ==================== TAB 5: SUPPLY CHAIN & RBAC ACCEPTANCE ==================== */}
-      {activeTab === "supply" && (
-        <SupplyChainRoleTab
-          state={state}
+      {/* ==================== TAB 5: SUPPLY CHAIN & RBAC ACCEPTANCE (BUSINESS) ==================== */}
+      {activeTab === "supply" &&
+        (company.plan === "START" ? (
+          <div className="bg-white rounded-2xl border border-graphite-200 p-8 text-center shadow-sm space-y-4">
+            <div className="w-12 h-12 rounded-2xl bg-amber-100 text-amber-700 mx-auto flex items-center justify-center">
+              <Crown className="w-6 h-6" />
+            </div>
+            <div className="space-y-1 max-w-lg mx-auto">
+              <h2 className="text-lg font-extrabold text-navy-950">
+                Модуль «Снабжение и приёмка материалов» доступен на тарифе
+                «Бизнес»
+              </h2>
+              <p className="text-xs text-graphite-600 leading-relaxed">
+                5-этапная ролевая цепочка (Заявка → Снабженец → Бухгалтерия →
+                Прораб с фото накладной → Подрядчик) с автоматической фиксацией
+                недостач входит в подписку «Бизнес» (10 000 ₸ / месяц).
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => handleChangePlan("BUSINESS")}
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-navy-900 hover:bg-navy-800 text-white text-xs font-bold shadow-sm transition-colors"
+            >
+              <Crown className="w-4 h-4 text-amber-300" />
+              <span>Перейти на тариф «Бизнес» (10 000 ₸ / мес)</span>
+            </button>
+          </div>
+        ) : (
+          <SupplyChainRoleTab
+            state={state}
+            activeRole={activeRole}
+            onChangeRole={setActiveRole}
+            onAddSupplyRequest={handleAddSupplyRequest}
+            onUpdateSupplyRequest={handleUpdateSupplyRequest}
+          />
+        ))}
+
+      {/* ==================== TAB 6: COMPANY PROFILE, TEAM RBAC & BILLING ==================== */}
+      {activeTab === "profile" && (
+        <CompanyProfileBillingTab
+          company={company}
           activeRole={activeRole}
           onChangeRole={setActiveRole}
-          onAddSupplyRequest={handleAddSupplyRequest}
-          onUpdateSupplyRequest={handleUpdateSupplyRequest}
+          onUpdateCompanyInfo={handleUpdateCompanyInfo}
+          onChangePlan={handleChangePlan}
+          onInviteMember={handleInviteMember}
+          onRemoveMember={handleRemoveMember}
+          onSelectProject={handleSelectProject}
+          onCreateEmptyProject={handleCreateEmptyProject}
+          onLoadDemoProject={handleLoadDemoProject}
+          onLogoutToLanding={handleLogoutToLanding}
         />
       )}
 
@@ -2332,15 +2696,22 @@ export function PtoSanaWorkspace() {
             />
           );
         })()}
+      </div>
 
-      {/* MOBILE-FIRST STICKY BOTTOM PWA NAVIGATION BAR */}
+      {/* MOBILE-FIRST STICKY BOTTOM PWA NAVIGATION BAR (5 TABS: Объекты | Смета/АСР | Снабжение | Аналитика | Профиль) */}
       <nav
-        aria-label="Мобильная навигация ПТО"
-        className="fixed bottom-0 inset-x-0 z-40 bg-white/95 backdrop-blur border-t border-graphite-200 px-1 py-1.5 grid grid-cols-5 gap-1 md:hidden print:hidden shadow-lg"
+        aria-label="Мобильная навигация ПТО PWA"
+        className={`${
+          mobilePreviewMode
+            ? "sticky bottom-0 inset-x-0"
+            : "fixed bottom-0 inset-x-0 md:hidden"
+        } z-40 bg-white/95 backdrop-blur border-t border-graphite-200 px-1 py-1.5 grid grid-cols-5 gap-1 print:hidden shadow-lg`}
       >
-        {tabs.map((tab) => {
+        {mobileBottomTabs.map((tab) => {
           const Icon = tab.icon;
-          const active = activeTab === tab.id;
+          const active =
+            activeTab === tab.id ||
+            (tab.id === "estimates" && activeTab === "docs");
           return (
             <button
               key={tab.id}
@@ -2353,7 +2724,7 @@ export function PtoSanaWorkspace() {
               }`}
             >
               <Icon className="w-4 h-4 mb-0.5" />
-              <span className="truncate max-w-full">{tab.mobileLabel}</span>
+              <span className="truncate max-w-full">{tab.label}</span>
               {tab.id === "overpayments" && analytics.totalLossRiskKzt > 0 && (
                 <span className="absolute top-1 right-2 w-2 h-2 rounded-full bg-red-600" />
               )}

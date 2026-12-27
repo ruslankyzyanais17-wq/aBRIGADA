@@ -53,6 +53,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const pt = PROFILE_TRANSLATIONS[language];
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
+  // Clean standalone SaaS Landing & Company Onboarding without internal app chrome
+  if (pathname === "/" || pathname.startsWith("/register")) {
+    return <>{children}</>;
+  }
+
   const trackerLabel =
     language === "kz"
       ? "Құрылыс барысы"
@@ -89,9 +94,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       matchPrefix: "/pto",
     },
     {
-      href: "/",
+      href: "/files",
       label: t.shell.navFileManager,
       icon: FolderKanban,
+      matchPrefix: "/files",
     },
     {
       href: "/tracker",

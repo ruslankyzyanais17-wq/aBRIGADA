@@ -4,7 +4,9 @@ import React, { useState } from "react";
 import {
   AlertTriangle,
   Bot,
+  Camera,
   CheckCircle2,
+  Crown,
   FileCheck,
   Lock,
   Package,
@@ -15,6 +17,7 @@ import {
   Sparkles,
   Trash2,
 } from "lucide-react";
+import { SubscriptionPlan } from "@/lib/pto/companyStore";
 import {
   PTO_ROLE_LABELS,
   PtoAccountingInvoice,
@@ -42,6 +45,8 @@ function fmtKzt(n: number): string {
 interface AccountingTabProps {
   state: PtoWorkspaceState;
   analytics: PtoFinancialAnalytics;
+  plan?: SubscriptionPlan;
+  onUpgradeToBusiness?: () => void;
   onAddInvoice: (inv: PtoAccountingInvoice) => void;
   onDeleteInvoice: (id: string) => void;
   onAddCertificate: (cert: PtoQualityCertificate) => void;
@@ -51,6 +56,8 @@ interface AccountingTabProps {
 export function AccountingOverpaymentsTab({
   state,
   analytics,
+  plan = "BUSINESS",
+  onUpgradeToBusiness,
   onAddInvoice,
   onDeleteInvoice,
   onAddCertificate,
@@ -373,76 +380,105 @@ export function AccountingOverpaymentsTab({
         </div>
       </div>
 
-      {/* Executive AI Chat for Reports */}
-      <div className="bg-white rounded-xl border border-graphite-200 shadow-sm overflow-hidden">
-        <div className="px-4 py-2.5 bg-navy-950 text-white flex items-center justify-between text-xs font-bold">
-          <span className="inline-flex items-center gap-1.5">
-            <Bot className="w-4 h-4 text-sky-300" />
-            ИИ-чат для отчётов руководителя (План vs Факт)
-          </span>
-          <Sparkles className="w-3.5 h-3.5 text-sky-300" />
-        </div>
-        <div className="p-3.5 space-y-3 max-h-[300px] overflow-y-auto">
-          {aiMessages.map((m) => (
-            <div
-              key={m.id}
-              className={`flex ${
-                m.role === "user" ? "justify-end" : "justify-start"
-              }`}
+      {/* Executive AI Chat for Reports (Business Plan) */}
+      {plan === "START" ? (
+        <div className="bg-gradient-to-r from-navy-950 to-navy-900 text-white rounded-2xl p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 shadow-md">
+          <div className="space-y-1">
+            <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-amber-400/20 text-amber-200 text-[10.5px] font-bold">
+              <Crown className="w-3.5 h-3.5" />
+              <span>Доступно на тарифе «Бизнес» (10 000 ₸ / мес)</span>
+            </div>
+            <h3 className="text-sm font-bold">
+              ИИ-помощник руководителя и конструктор отчётов по переплатам
+            </h3>
+            <p className="text-xs text-navy-200 max-w-xl">
+              Задавайте вопросы свободным текстом («Сравни переплаты по АС и
+              ОВ», «Покажи недорасход у прораба») и получайте мгновенные
+              сводные таблицы в тенге ₸.
+            </p>
+          </div>
+          {onUpgradeToBusiness && (
+            <button
+              type="button"
+              onClick={onUpgradeToBusiness}
+              className="shrink-0 inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-white hover:bg-sky-50 text-navy-950 text-xs font-bold shadow-sm transition-colors"
             >
+              <Crown className="w-3.5 h-3.5 text-amber-600" />
+              <span>Перейти на «Бизнес»</span>
+            </button>
+          )}
+        </div>
+      ) : (
+        <div className="bg-white rounded-xl border border-graphite-200 shadow-sm overflow-hidden">
+          <div className="px-4 py-2.5 bg-navy-950 text-white flex items-center justify-between text-xs font-bold">
+            <span className="inline-flex items-center gap-1.5">
+              <Bot className="w-4 h-4 text-sky-300" />
+              ИИ-чат для отчётов руководителя (План vs Факт)
+            </span>
+            <Sparkles className="w-3.5 h-3.5 text-sky-300" />
+          </div>
+          <div className="p-3.5 space-y-3 max-h-[300px] overflow-y-auto">
+            {aiMessages.map((m) => (
               <div
-                className={`max-w-[92%] rounded-xl px-3.5 py-2.5 text-xs leading-relaxed whitespace-pre-wrap ${
-                  m.role === "user"
-                    ? "bg-navy-900 text-white"
-                    : "bg-graphite-50 border border-graphite-200 text-graphite-900 font-sans"
+                key={m.id}
+                className={`flex ${
+                  m.role === "user" ? "justify-end" : "justify-start"
                 }`}
               >
-                {m.text}
+                <div
+                  className={`max-w-[92%] rounded-xl px-3.5 py-2.5 text-xs leading-relaxed whitespace-pre-wrap ${
+                    m.role === "user"
+                      ? "bg-navy-900 text-white"
+                      : "bg-graphite-50 border border-graphite-200 text-graphite-900 font-sans"
+                  }`}
+                >
+                  {m.text}
+                </div>
               </div>
-            </div>
-          ))}
-        </div>
-        <div className="p-3 border-t border-graphite-200 bg-graphite-50 space-y-2">
-          <div className="flex flex-wrap gap-1.5">
-            {[
-              "Сравни переплаты по разделам АС и ОВ за этот месяц",
-              "Покажи недорасход материалов для проверки прораба",
-              "Покажи недостачи в модуле Снабжение",
-            ].map((q) => (
-              <button
-                key={q}
-                type="button"
-                onClick={() => handleAskAi(q)}
-                className="px-2.5 py-1 rounded-md bg-white border border-graphite-200 hover:border-navy-400 text-[11px] font-medium text-graphite-700 hover:text-navy-950"
-              >
-                {q}
-              </button>
             ))}
           </div>
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              void handleAskAi();
-            }}
-            className="flex gap-2"
-          >
-            <input
-              type="text"
-              value={aiQuery}
-              onChange={(e) => setAiQuery(e.target.value)}
-              placeholder="Например: Сравни переплаты по разделам АС и ОВ..."
-              className="flex-1 px-3 py-2 text-xs rounded-lg border border-graphite-300 bg-white"
-            />
-            <button
-              type="submit"
-              disabled={aiLoading || !aiQuery.trim()}
-              className="px-3.5 py-2 rounded-lg bg-navy-900 text-white text-xs font-semibold hover:bg-navy-800 disabled:opacity-50"
+          <div className="p-3 border-t border-graphite-200 bg-graphite-50 space-y-2">
+            <div className="flex flex-wrap gap-1.5">
+              {[
+                "Сравни переплаты по разделам АС и ОВ за этот месяц",
+                "Покажи недорасход материалов для проверки прораба",
+                "Покажи недостачи в модуле Снабжение",
+              ].map((q) => (
+                <button
+                  key={q}
+                  type="button"
+                  onClick={() => handleAskAi(q)}
+                  className="px-2.5 py-1 rounded-md bg-white border border-graphite-200 hover:border-navy-400 text-[11px] font-medium text-graphite-700 hover:text-navy-950"
+                >
+                  {q}
+                </button>
+              ))}
+            </div>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                void handleAskAi();
+              }}
+              className="flex gap-2"
             >
-              <Send className="w-4 h-4" />
-            </button>
-          </form>
+              <input
+                type="text"
+                value={aiQuery}
+                onChange={(e) => setAiQuery(e.target.value)}
+                placeholder="Например: Сравни переплаты по разделам АС и ОВ..."
+                className="flex-1 px-3 py-2 text-xs rounded-lg border border-graphite-300 bg-white"
+              />
+              <button
+                type="submit"
+                disabled={aiLoading || !aiQuery.trim()}
+                className="px-3.5 py-2 rounded-lg bg-navy-900 text-white text-xs font-semibold hover:bg-navy-800 disabled:opacity-50"
+              >
+                <Send className="w-4 h-4" />
+              </button>
+            </form>
+          </div>
         </div>
-      </div>
+      )}
 
       {/* Accounting Forms: 1) Add Invoice / Fact  2) Attach Quality Certificate */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
@@ -1033,7 +1069,7 @@ export function SupplyChainRoleTab({
                   }
                 />
 
-                {/* Step 4: Прораб (Приемка на объекте) */}
+                {/* Step 4: Прораб (Приемка на объекте + фото накладной с камеры) */}
                 <StepCell
                   stepNum={4}
                   title="Приёмка на объекте"
@@ -1044,6 +1080,18 @@ export function SupplyChainRoleTab({
                   unit={req.unit}
                   actor={req.siteAcceptedBy}
                   alert={shortageSite > 0}
+                  photoDataUrl={req.invoicePhotoDataUrl}
+                  photoName={req.invoicePhotoName}
+                  onPhotoCapture={(dataUrl, fileName) =>
+                    onUpdateSupplyRequest(req.id, {
+                      invoicePhotoDataUrl: dataUrl,
+                      invoicePhotoName: fileName,
+                      siteAcceptedChecked: true,
+                      siteAcceptedQty:
+                        req.siteAcceptedQty ?? req.shippedQty ?? req.requestedQty,
+                      siteAcceptedBy: "Прораб (фото)",
+                    })
+                  }
                   onToggle={(checked) =>
                     onUpdateSupplyRequest(req.id, {
                       siteAcceptedChecked: checked,
@@ -1113,6 +1161,9 @@ function StepCell({
   unit,
   actor,
   alert = false,
+  photoDataUrl,
+  photoName,
+  onPhotoCapture,
   onToggle,
   onQtyChange,
 }: {
@@ -1125,9 +1176,25 @@ function StepCell({
   unit: string;
   actor: string;
   alert?: boolean;
+  photoDataUrl?: string | null;
+  photoName?: string;
+  onPhotoCapture?: (dataUrl: string, fileName: string) => void;
   onToggle: (next: boolean) => void;
   onQtyChange: (nextQty: number) => void;
 }) {
+  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file || !onPhotoCapture) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === "string") {
+        onPhotoCapture(reader.result, file.name);
+      }
+    };
+    reader.readAsDataURL(file);
+    e.target.value = "";
+  };
+
   return (
     <div
       className={`rounded-lg border p-2.5 space-y-2 transition-colors ${
@@ -1169,6 +1236,36 @@ function StepCell({
         />
         <span className="text-[10.5px] text-graphite-500">{unit}</span>
       </div>
+      {onPhotoCapture && (
+        <div className="pt-1 space-y-1">
+          {editable && (
+            <label className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-white border border-sky-300 text-[10px] font-semibold text-sky-900 hover:bg-sky-50 cursor-pointer">
+              <Camera className="w-3 h-3 text-sky-700" />
+              <span>Фото накладной</span>
+              <input
+                type="file"
+                accept="image/*"
+                capture="environment"
+                onChange={handleFileChange}
+                className="hidden"
+              />
+            </label>
+          )}
+          {photoDataUrl && (
+            <div className="flex items-center gap-1.5 p-1 rounded bg-white border border-graphite-200">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={photoDataUrl}
+                alt={photoName || "Фото накладной"}
+                className="w-8 h-8 rounded object-cover shrink-0 border border-graphite-200"
+              />
+              <span className="text-[9.5px] text-emerald-700 font-semibold truncate">
+                {photoName || "Накладная.jpg"}
+              </span>
+            </div>
+          )}
+        </div>
+      )}
       {actor && (
         <div className="text-[10px] text-graphite-500 truncate">{actor}</div>
       )}

@@ -266,6 +266,8 @@ export interface PtoSupplyRequest {
   siteAcceptedChecked: boolean;
   siteAcceptedQty: number | null;
   siteAcceptedBy: string;
+  invoicePhotoDataUrl?: string | null;
+  invoicePhotoName?: string;
   // 5. Приемка в работу (Подрядчик)
   workAcceptedChecked: boolean;
   workAcceptedQty: number | null;
