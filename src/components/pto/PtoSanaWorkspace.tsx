@@ -1,0 +1,2366 @@
+"use client";
+
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import {
+  AlertTriangle,
+  Building2,
+  CheckCircle2,
+  Download,
+  FileCheck2,
+  FileSpreadsheet,
+  FileText,
+  FolderPlus,
+  HardHat,
+  Layers,
+  Loader2,
+  Package,
+  Plus,
+  RotateCcw,
+  Scale,
+  Upload,
+} from "lucide-react";
+import {
+  PTO_ROLE_LABELS,
+  PtoAccountingInvoice,
+  PtoAsrPackage,
+  PtoDiscipline,
+  PtoQualityCertificate,
+  PtoSupplyRequest,
+  PtoUserRole,
+  PtoWorkspaceState,
+  STANDARD_DISCIPLINE_MARKS,
+} from "@/lib/pto/types";
+import {
+  PTO_STORAGE_KEY,
+  createInitialPtoDemoState,
+} from "@/lib/pto/demoSeed";
+import {
+  calculateAvrRk,
+  computePtoFinancialAnalytics,
+  exportConsolidatedAvrToExcel,
+  findDisciplineAndSubsection,
+  parseBlueprintPdfAlbum,
+  parseSanaEstimateFile,
+} from "@/lib/pto/sanaEngine";
+import { exportA4ElementToPdf } from "@/lib/pdfExport";
+import {
+  AsrPrintPackageModal,
+  BlueprintVectorPreview,
+} from "./AsrPrintPackageModal";
+import {
+  AccountingOverpaymentsTab,
+  SupplyChainRoleTab,
+} from "./PtoSupplyAndAccountingTabs";
+
+type PtoTabId = "project" | "estimates" | "docs" | "overpayments" | "supply";
+
+function fmtKzt(n: number): string {
+  return new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 0 }).format(
+    Math.round(n)
+  );
+}
+
+export function PtoSanaWorkspace() {
+  const [state, setState] = useState<PtoWorkspaceState>(() =>
+    createInitialPtoDemoState()
+  );
+  const [hydrated, setHydrated] = useState(false);
+
+  const [activeTab, setActiveTab] = useState<PtoTabId>("estimates");
+  const [activeRole, setActiveRole] = useState<PtoUserRole>("PTO");
+  const [selectedBuildingId, setSelectedBuildingId] = useState<string>("all");
+  const [selectedDisciplineId, setSelectedDisciplineId] =
+    useState<string>("all");
+
+  // Selection of completed items per subsection for 1-click ASR
+  const [checkedItems, setCheckedItems] = useState<Record<string, boolean>>({});
+  const [openAsrModalId, setOpenAsrModalId] = useState<string | null>(null);
+
+  // Add Discipline modal inline state
+  const [addingDiscipline, setAddingDiscipline] = useState(false);
+  const [newMarkCode, setNewMarkCode] = useState("КЖ");
+  const [customMarkCode, setCustomMarkCode] = useState("");
+  const [newMarkBuildingId, setNewMarkBuildingId] = useState("bld-abk");
+
+  // Upload refs
+  const sanaUploadRef = useRef<HTMLInputElement>(null);
+  const rpUploadRef = useRef<HTMLInputElement>(null);
+  const [uploadTargetDiscId, setUploadTargetDiscId] = useState<string>("");
+  const [uploadingBanner, setUploadingBanner] = useState<string | null>(null);
+
+  // Add Building / Subcontractor inline inputs
+  const [newBuildingName, setNewBuildingName] = useState("");
+  const [newSubName, setNewSubName] = useState("");
+  const [newSubSpec, setNewSubSpec] = useState("");
+  const [newSubDirector, setNewSubDirector] = useState("");
+
+  // Consolidated AVR state
+  const [avrNumber, setAvrNumber] = useState("№ 01-2026");
+  const [avrPeriod, setAvrPeriod] = useState("Апрель 2026");
+  const [selectedAvrSubIds, setSelectedAvrSubIds] = useState<string[]>([
+    "sub-as-pit",
+    "sub-as-fl2000",
+    "sub-ov-p1",
+    "sub-vk-v1k1",
+  ]);
+  const [exportingAvrPdf, setExportingAvrPdf] = useState(false);
+  const avrPrintRef = useRef<HTMLDivElement>(null);
+
+  // Hydrate persisted workspace
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem(PTO_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as PtoWorkspaceState;
+        if (parsed?.project?.name && Array.isArray(parsed.disciplines)) {
+          setState(parsed);
+        }
+      }
+    } catch {
+      // Fallback to demo seed
+    }
+    setHydrated(true);
+  }, []);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    try {
+      window.localStorage.setItem(PTO_STORAGE_KEY, JSON.stringify(state));
+    } catch {
+      // Ignore quota
+    }
+  }, [hydrated, state]);
+
+  const analytics = useMemo(() => computePtoFinancialAnalytics(state), [state]);
+
+  const visibleDisciplines = useMemo(() => {
+    return state.disciplines.filter((d) => {
+      if (selectedBuildingId !== "all" && d.buildingId !== selectedBuildingId) {
+        return false;
+      }
+      if (
+        selectedDisciplineId !== "all" &&
+        d.id !== selectedDisciplineId
+      ) {
+        return false;
+      }
+      return true;
+    });
+  }, [selectedBuildingId, selectedDisciplineId, state.disciplines]);
+
+  const handleResetDemo = () => {
+    const fresh = createInitialPtoDemoState();
+    setState(fresh);
+    setCheckedItems({});
+    setSelectedBuildingId("all");
+    setSelectedDisciplineId("all");
+  };
+
+  // Add a new discipline mark (standard or custom)
+  const handleAddDiscipline = () => {
+    const code = (customMarkCode.trim() || newMarkCode).toUpperCase();
+    if (!code) return;
+    const preset = STANDARD_DISCIPLINE_MARKS.find((m) => m.code === code);
+    const bldId = newMarkBuildingId || state.project.buildings[0]?.id || "bld-abk";
+    const newDisc: PtoDiscipline = {
+      id: `disc-${code.toLowerCase()}-${Date.now()}`,
+      buildingId: bldId,
+      code,
+      title: preset?.title || `Раздел проектной документации ${code}`,
+      estimateFiles: [],
+      sections: [
+        {
+          id: `sec-${Date.now()}`,
+          title: `Раздел 1. Основные работы (${code})`,
+          subsections: [
+            {
+              id: `sub-${Date.now()}`,
+              code: `${code}-01`,
+              title: `Подраздел 1 (${code}) — загрузите смету SANA`,
+              subcontractorId: null,
+              linkedSheetIds: [],
+              items: [],
+            },
+          ],
+        },
+      ],
+    };
+    setState((prev) => ({
+      ...prev,
+      disciplines: [...prev.disciplines, newDisc],
+    }));
+    setSelectedDisciplineId(newDisc.id);
+    setCustomMarkCode("");
+    setAddingDiscipline(false);
+  };
+
+  // Upload SANA 9-column Excel/CSV/PDF estimate into a discipline
+  const handleUploadSanaFile = async (file: File, discId: string) => {
+    const disc = state.disciplines.find((d) => d.id === discId);
+    if (!disc) return;
+    setUploadingBanner(`Читаю смету SANA (${file.name})...`);
+    try {
+      const { sections, itemCount } = await parseSanaEstimateFile(
+        file,
+        disc.code
+      );
+      if (itemCount === 0) {
+        setUploadingBanner(
+          `Файл ${file.name} прочитан, но табличных позиций SANA не найдено.`
+        );
+        return;
+      }
+      setState((prev) => ({
+        ...prev,
+        disciplines: prev.disciplines.map((d) =>
+          d.id === discId
+            ? {
+                ...d,
+                estimateFiles: [...d.estimateFiles, file.name],
+                sections: [...d.sections, ...sections],
+              }
+            : d
+        ),
+      }));
+      setUploadingBanner(
+        `Загружена смета SANA «${file.name}» в раздел ${disc.code}: ${itemCount} позиций.`
+      );
+    } finally {
+      window.setTimeout(() => setUploadingBanner(null), 4500);
+    }
+  };
+
+  // Upload Working Project PDF Album into a discipline (smart graphic indexing)
+  const handleUploadBlueprintAlbum = async (file: File, discId: string) => {
+    const disc = state.disciplines.find((d) => d.id === discId);
+    if (!disc) return;
+    setUploadingBanner(
+      `Индексирую Ведомость чертежей альбома РП (${file.name})...`
+    );
+    try {
+      const { album, sheets } = await parseBlueprintPdfAlbum(
+        file,
+        disc.id,
+        disc.code
+      );
+      const graphicIds = sheets.filter((s) => s.isGraphic).map((s) => s.id);
+      setState((prev) => ({
+        ...prev,
+        albums: [...prev.albums, album],
+        sheets: [...prev.sheets, ...sheets],
+        // Auto-suggest graphic sheets to subsections within THIS exact discipline mark
+        disciplines: prev.disciplines.map((d) =>
+          d.id === discId
+            ? {
+                ...d,
+                sections: d.sections.map((sec) => ({
+                  ...sec,
+                  subsections: sec.subsections.map((sub) => ({
+                    ...sub,
+                    linkedSheetIds:
+                      sub.linkedSheetIds.length > 0
+                        ? sub.linkedSheetIds
+                        : graphicIds,
+                  })),
+                })),
+              }
+            : d
+        ),
+      }));
+      setUploadingBanner(
+        `Альбом РП «${file.name}» (${disc.code}): распознано ${graphicIds.length} графических листов, текстовые спецификации отфильтрованы.`
+      );
+    } finally {
+      window.setTimeout(() => setUploadingBanner(null), 4500);
+    }
+  };
+
+  // Toggle graphic sheet link on a subsection
+  const handleToggleSheetLink = (
+    discId: string,
+    subsectionId: string,
+    sheetId: string
+  ) => {
+    setState((prev) => ({
+      ...prev,
+      disciplines: prev.disciplines.map((d) =>
+        d.id !== discId
+          ? d
+          : {
+              ...d,
+              sections: d.sections.map((sec) => ({
+                ...sec,
+                subsections: sec.subsections.map((sub) => {
+                  if (sub.id !== subsectionId) return sub;
+                  const exists = sub.linkedSheetIds.includes(sheetId);
+                  return {
+                    ...sub,
+                    linkedSheetIds: exists
+                      ? sub.linkedSheetIds.filter((id) => id !== sheetId)
+                      : [...sub.linkedSheetIds, sheetId],
+                  };
+                }),
+              })),
+            }
+      ),
+    }));
+  };
+
+  // Assign subcontractor to a subsection
+  const handleAssignSubcontractor = (
+    discId: string,
+    subsectionId: string,
+    subcontractorId: string | null
+  ) => {
+    setState((prev) => ({
+      ...prev,
+      disciplines: prev.disciplines.map((d) =>
+        d.id !== discId
+          ? d
+          : {
+              ...d,
+              sections: d.sections.map((sec) => ({
+                ...sec,
+                subsections: sec.subsections.map((sub) =>
+                  sub.id === subsectionId ? { ...sub, subcontractorId } : sub
+                ),
+              })),
+            }
+      ),
+    }));
+  };
+
+  // Update Fact qty or Fact price inline in SANA table
+  const handleUpdateLineItemFact = (
+    discId: string,
+    subsectionId: string,
+    itemId: string,
+    patch: { factQty?: number; factUnitPriceKzt?: number }
+  ) => {
+    setState((prev) => ({
+      ...prev,
+      disciplines: prev.disciplines.map((d) =>
+        d.id !== discId
+          ? d
+          : {
+              ...d,
+              sections: d.sections.map((sec) => ({
+                ...sec,
+                subsections: sec.subsections.map((sub) =>
+                  sub.id !== subsectionId
+                    ? sub
+                    : {
+                        ...sub,
+                        items: sub.items.map((it) =>
+                          it.id === itemId ? { ...it, ...patch } : it
+                        ),
+                      }
+                ),
+              })),
+            }
+      ),
+    }));
+  };
+
+  // MODULE 1: Generate 1-Click ASR Print Package & Mark Items Closed!
+  const handleGenerateAsr = (subsectionId: string) => {
+    const found = findDisciplineAndSubsection(state.disciplines, subsectionId);
+    if (!found) return;
+    const { discipline, section, subsection } = found;
+
+    const checkedIds = subsection.items
+      .filter((it) => checkedItems[it.id])
+      .map((it) => it.id);
+    const targetItemIds =
+      checkedIds.length > 0
+        ? checkedIds
+        : subsection.items.map((it) => it.id);
+
+    if (targetItemIds.length === 0) return;
+
+    const subCertIds = state.certificates
+      .filter((c) => c.subsectionId === subsection.id)
+      .map((c) => c.id);
+
+    const nextSeq = String(state.asrPackages.length + 1).padStart(3, "0");
+    const newAsr: PtoAsrPackage = {
+      id: `asr-${Date.now()}`,
+      actNumber: `АСР-${discipline.code}-${nextSeq}`,
+      actDate: new Date().toLocaleDateString("ru-RU"),
+      workStartDate: "24.03.2026",
+      workEndDate: new Date().toLocaleDateString("ru-RU"),
+      buildingId: discipline.buildingId,
+      disciplineId: discipline.id,
+      disciplineCode: discipline.code,
+      sectionTitle: section.title,
+      subsectionId: subsection.id,
+      subsectionCode: subsection.code,
+      subsectionTitle: subsection.title,
+      subcontractorId: subsection.subcontractorId,
+      itemIds: targetItemIds,
+      linkedSheetIds: subsection.linkedSheetIds,
+      certificateIds: subCertIds,
+      nextWorkAllowed: `Выполнение последующих строительно-монтажных работ по разделу ${discipline.code}`,
+      createdAt: new Date().toISOString(),
+    };
+
+    const closedSet = new Set(targetItemIds);
+
+    setState((prev) => ({
+      ...prev,
+      asrPackages: [newAsr, ...prev.asrPackages],
+      disciplines: prev.disciplines.map((d) =>
+        d.id !== discipline.id
+          ? d
+          : {
+              ...d,
+              sections: d.sections.map((sec) => ({
+                ...sec,
+                subsections: sec.subsections.map((sub) =>
+                  sub.id !== subsection.id
+                    ? sub
+                    : {
+                        ...sub,
+                        items: sub.items.map((it) =>
+                          closedSet.has(it.id)
+                            ? { ...it, closedInAsrId: newAsr.id }
+                            : it
+                        ),
+                      }
+                ),
+              })),
+            }
+      ),
+    }));
+
+    setOpenAsrModalId(newAsr.id);
+  };
+
+  // Accounting & Supply mutation callbacks
+  const handleAddInvoice = (inv: PtoAccountingInvoice) => {
+    setState((prev) => ({
+      ...prev,
+      invoices: [inv, ...prev.invoices],
+      // Sync linked estimate item fact quantities & unit prices immediately
+      disciplines: inv.estimateItemId
+        ? prev.disciplines.map((d) =>
+            d.id !== inv.disciplineId
+              ? d
+              : {
+                  ...d,
+                  sections: d.sections.map((sec) => ({
+                    ...sec,
+                    subsections: sec.subsections.map((sub) =>
+                      sub.id !== inv.subsectionId
+                        ? sub
+                        : {
+                            ...sub,
+                            subcontractorId:
+                              inv.subcontractorId || sub.subcontractorId,
+                            items: sub.items.map((it) =>
+                              it.id === inv.estimateItemId
+                                ? {
+                                    ...it,
+                                    factQty: inv.factQty,
+                                    factUnitPriceKzt: inv.factUnitPriceKzt,
+                                  }
+                                : it
+                            ),
+                          }
+                    ),
+                  })),
+                }
+          )
+        : prev.disciplines,
+    }));
+  };
+
+  const handleDeleteInvoice = (id: string) => {
+    setState((prev) => ({
+      ...prev,
+      invoices: prev.invoices.filter((i) => i.id !== id),
+    }));
+  };
+
+  const handleAddCertificate = (cert: PtoQualityCertificate) => {
+    setState((prev) => ({
+      ...prev,
+      certificates: [cert, ...prev.certificates],
+    }));
+  };
+
+  const handleDeleteCertificate = (id: string) => {
+    setState((prev) => ({
+      ...prev,
+      certificates: prev.certificates.filter((c) => c.id !== id),
+    }));
+  };
+
+  const handleAddSupplyRequest = (req: PtoSupplyRequest) => {
+    setState((prev) => ({
+      ...prev,
+      supplyRequests: [req, ...prev.supplyRequests],
+    }));
+  };
+
+  const handleUpdateSupplyRequest = (
+    id: string,
+    patch: Partial<PtoSupplyRequest>
+  ) => {
+    setState((prev) => ({
+      ...prev,
+      supplyRequests: prev.supplyRequests.map((s) =>
+        s.id === id ? { ...s, ...patch } : s
+      ),
+    }));
+  };
+
+  // Consolidated Multi-Discipline AVR computed items
+  const allSubsectionsFlat = useMemo(() => {
+    const out: Array<{
+      disciplineId: string;
+      disciplineCode: string;
+      sectionTitle: string;
+      subsectionId: string;
+      subsectionCode: string;
+      subsectionTitle: string;
+      items: PtoDiscipline["sections"][number]["subsections"][number]["items"];
+      hasClosedAsr: boolean;
+    }> = [];
+    for (const d of state.disciplines) {
+      for (const sec of d.sections) {
+        for (const sub of sec.subsections) {
+          out.push({
+            disciplineId: d.id,
+            disciplineCode: d.code,
+            sectionTitle: sec.title,
+            subsectionId: sub.id,
+            subsectionCode: sub.code,
+            subsectionTitle: sub.title,
+            items: sub.items,
+            hasClosedAsr: sub.items.some((i) => Boolean(i.closedInAsrId)),
+          });
+        }
+      }
+    }
+    return out;
+  }, [state.disciplines]);
+
+  const selectedAvrItems = useMemo(() => {
+    const subSet = new Set(selectedAvrSubIds);
+    return allSubsectionsFlat
+      .filter((s) => subSet.has(s.subsectionId))
+      .flatMap((s) =>
+        s.items.map((it) => ({
+          ...it,
+          disciplineCode: s.disciplineCode,
+          subsectionCode: s.subsectionCode,
+        }))
+      );
+  }, [allSubsectionsFlat, selectedAvrSubIds]);
+
+  const selectedAvrMarks = useMemo(
+    () => Array.from(new Set(selectedAvrItems.map((i) => i.disciplineCode))),
+    [selectedAvrItems]
+  );
+
+  const avrCalc = useMemo(
+    () => calculateAvrRk(selectedAvrItems, state.project.avrSettings),
+    [selectedAvrItems, state.project.avrSettings]
+  );
+
+  // Active ASR Modal lookup
+  const activeAsr = useMemo(
+    () => state.asrPackages.find((a) => a.id === openAsrModalId) ?? null,
+    [openAsrModalId, state.asrPackages]
+  );
+
+  const tabs: Array<{
+    id: PtoTabId;
+    label: string;
+    mobileLabel: string;
+    icon: React.ComponentType<{ className?: string }>;
+    badge?: string;
+  }> = [
+    {
+      id: "project",
+      label: "1. Объект и стороны",
+      mobileLabel: "Объект",
+      icon: Building2,
+    },
+    {
+      id: "estimates",
+      label: "2. Сметы SANA & РП",
+      mobileLabel: "Сметы",
+      icon: Layers,
+      badge: String(state.disciplines.length),
+    },
+    {
+      id: "docs",
+      label: "3. АСР & Сводный АВР",
+      mobileLabel: "АСР/АВР",
+      icon: FileCheck2,
+      badge: String(state.asrPackages.length),
+    },
+    {
+      id: "overpayments",
+      label: "4. Переплаты & ИИ",
+      mobileLabel: "Переплаты",
+      icon: Scale,
+      badge:
+        analytics.totalLossRiskKzt > 0
+          ? `+${Math.round(analytics.totalLossRiskKzt / 1000)}к`
+          : undefined,
+    },
+    {
+      id: "supply",
+      label: "5. Снабжение (RBAC)",
+      mobileLabel: "Снабж.",
+      icon: Package,
+      badge: String(state.supplyRequests.length),
+    },
+  ];
+
+  return (
+    <div className="space-y-4 pb-20 md:pb-6">
+      {/* Hidden File Inputs for SANA & Blueprint PDF */}
+      <input
+        ref={sanaUploadRef}
+        type="file"
+        accept=".xlsx,.xls,.csv,.pdf,.txt"
+        className="hidden"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f && uploadTargetDiscId) {
+            void handleUploadSanaFile(f, uploadTargetDiscId);
+            e.target.value = "";
+          }
+        }}
+      />
+      <input
+        ref={rpUploadRef}
+        type="file"
+        accept=".pdf"
+        className="hidden"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f && uploadTargetDiscId) {
+            void handleUploadBlueprintAlbum(f, uploadTargetDiscId);
+            e.target.value = "";
+          }
+        }}
+      />
+
+      {/* Mobile-First Top Banner */}
+      <div className="bg-navy-950 text-white rounded-2xl p-4 sm:p-5 shadow-md space-y-3">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-sky-400/20 text-sky-200 text-[10.5px] font-bold">
+                <HardHat className="w-3 h-3" />
+                ПТО РК • SANA • PWA
+              </span>
+              <span className="text-[11px] text-navy-200">
+                Договор {state.project.contractNumber} от{" "}
+                {state.project.contractDate}
+              </span>
+            </div>
+            <h1 className="text-base sm:text-xl font-bold mt-1 leading-snug">
+              {state.project.name}
+            </h1>
+            <p className="text-xs text-navy-200 mt-0.5">
+              {state.project.address} • Заказчик: {state.project.customer.name}{" "}
+              • Генподрядчик: {state.project.contractor.name}
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {analytics.totalLossRiskKzt > 0 && (
+              <button
+                type="button"
+                onClick={() => setActiveTab("overpayments")}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-red-600 hover:bg-red-500 text-white text-xs font-bold shadow-sm transition-colors"
+              >
+                <AlertTriangle className="w-3.5 h-3.5" />
+                <span>Переплаты: +{fmtKzt(analytics.totalLossRiskKzt)} ₸</span>
+              </button>
+            )}
+
+            <select
+              value={activeRole}
+              onChange={(e) => setActiveRole(e.target.value as PtoUserRole)}
+              aria-label="Активная роль RBAC"
+              className="px-2.5 py-1.5 rounded-xl bg-white/10 border border-white/20 text-xs font-semibold text-white focus:outline-none"
+            >
+              {(Object.keys(PTO_ROLE_LABELS) as PtoUserRole[]).map((r) => (
+                <option key={r} value={r} className="text-navy-950 bg-white">
+                  Роль: {PTO_ROLE_LABELS[r].label}
+                </option>
+              ))}
+            </select>
+
+            <button
+              type="button"
+              onClick={handleResetDemo}
+              title="Сбросить к демо-данным Кокшетау ТБО"
+              className="p-2 rounded-xl bg-white/10 hover:bg-white/20 text-navy-200 hover:text-white"
+            >
+              <RotateCcw className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+
+        {/* Desktop Tab Strip */}
+        <div className="hidden md:flex flex-wrap items-center gap-1.5 pt-1 border-t border-white/10">
+          {tabs.map((tab) => {
+            const Icon = tab.icon;
+            const active = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setActiveTab(tab.id)}
+                className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold transition-colors ${
+                  active
+                    ? "bg-white text-navy-950 shadow-sm"
+                    : "text-navy-100 hover:bg-white/10"
+                }`}
+              >
+                <Icon className="w-3.5 h-3.5" />
+                <span>{tab.label}</span>
+                {tab.badge && (
+                  <span
+                    className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold ${
+                      tab.id === "overpayments"
+                        ? "bg-red-600 text-white"
+                        : active
+                        ? "bg-navy-100 text-navy-900"
+                        : "bg-white/15 text-white"
+                    }`}
+                  >
+                    {tab.badge}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {uploadingBanner && (
+        <div className="px-4 py-2.5 rounded-xl bg-sky-50 border border-sky-200 text-xs font-semibold text-sky-900">
+          {uploadingBanner}
+        </div>
+      )}
+
+      {/* ==================== TAB 1: PROJECT CARD (FILLED ONCE) ==================== */}
+      {activeTab === "project" && (
+        <div className="space-y-4">
+          <div className="bg-white rounded-xl border border-graphite-200 p-4 shadow-sm space-y-3">
+            <h2 className="text-sm font-bold text-navy-950">
+              Паспорт объекта строительства (автоподстановка в АСР и АВР)
+            </h2>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+              <div className="md:col-span-2">
+                <label className="block text-[11px] font-semibold text-graphite-600 mb-1">
+                  Наименование стройки
+                </label>
+                <input
+                  type="text"
+                  value={state.project.name}
+                  onChange={(e) =>
+                    setState((prev) => ({
+                      ...prev,
+                      project: { ...prev.project, name: e.target.value },
+                    }))
+                  }
+                  className="w-full px-3 py-2 rounded-lg border border-graphite-300"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold text-graphite-600 mb-1">
+                  Адрес объекта
+                </label>
+                <input
+                  type="text"
+                  value={state.project.address}
+                  onChange={(e) =>
+                    setState((prev) => ({
+                      ...prev,
+                      project: { ...prev.project, address: e.target.value },
+                    }))
+                  }
+                  className="w-full px-3 py-2 rounded-lg border border-graphite-300"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-[11px] font-semibold text-graphite-600 mb-1">
+                    Договор подряда №
+                  </label>
+                  <input
+                    type="text"
+                    value={state.project.contractNumber}
+                    onChange={(e) =>
+                      setState((prev) => ({
+                        ...prev,
+                        project: {
+                          ...prev.project,
+                          contractNumber: e.target.value,
+                        },
+                      }))
+                    }
+                    className="w-full px-3 py-2 rounded-lg border border-graphite-300"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-graphite-600 mb-1">
+                    Дата договора
+                  </label>
+                  <input
+                    type="text"
+                    value={state.project.contractDate}
+                    onChange={(e) =>
+                      setState((prev) => ({
+                        ...prev,
+                        project: {
+                          ...prev.project,
+                          contractDate: e.target.value,
+                        },
+                      }))
+                    }
+                    className="w-full px-3 py-2 rounded-lg border border-graphite-300"
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* Buildings inside project */}
+            <div className="pt-2 border-t border-graphite-100 space-y-2">
+              <div className="text-[11px] font-bold text-graphite-600">
+                Здания и сооружения внутри стройки:
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {state.project.buildings.map((b) => (
+                  <span
+                    key={b.id}
+                    className="px-2.5 py-1 rounded-lg bg-navy-50 border border-navy-200 text-xs font-semibold text-navy-900"
+                  >
+                    {b.name}
+                  </span>
+                ))}
+                <div className="inline-flex items-center gap-1">
+                  <input
+                    type="text"
+                    value={newBuildingName}
+                    onChange={(e) => setNewBuildingName(e.target.value)}
+                    placeholder="Новое здание..."
+                    className="px-2.5 py-1 rounded-lg border border-graphite-300 text-xs w-36"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!newBuildingName.trim()) return;
+                      setState((prev) => ({
+                        ...prev,
+                        project: {
+                          ...prev.project,
+                          buildings: [
+                            ...prev.project.buildings,
+                            {
+                              id: `bld-${Date.now()}`,
+                              name: newBuildingName.trim(),
+                            },
+                          ],
+                        },
+                      }));
+                      setNewBuildingName("");
+                    }}
+                    className="px-2.5 py-1 rounded-lg bg-navy-900 text-white text-xs font-semibold"
+                  >
+                    +
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* 4 Official Sides */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+            {/* 1. Customer */}
+            <div className="bg-white rounded-xl border border-graphite-200 p-4 shadow-sm space-y-2">
+              <div className="font-bold text-navy-950">1. Заказчик</div>
+              <input
+                type="text"
+                value={state.project.customer.name}
+                onChange={(e) =>
+                  setState((p) => ({
+                    ...p,
+                    project: {
+                      ...p.project,
+                      customer: { ...p.project.customer, name: e.target.value },
+                    },
+                  }))
+                }
+                placeholder="Наименование"
+                className="w-full px-2.5 py-1.5 rounded-lg border border-graphite-300"
+              />
+              <div className="grid grid-cols-2 gap-2">
+                <input
+                  type="text"
+                  value={state.project.customer.bin}
+                  onChange={(e) =>
+                    setState((p) => ({
+                      ...p,
+                      project: {
+                        ...p.project,
+                        customer: { ...p.project.customer, bin: e.target.value },
+                      },
+                    }))
+                  }
+                  placeholder="БИН"
+                  className="px-2.5 py-1.5 rounded-lg border border-graphite-300 font-mono"
+                />
+                <input
+                  type="text"
+                  value={state.project.customer.director}
+                  onChange={(e) =>
+                    setState((p) => ({
+                      ...p,
+                      project: {
+                        ...p.project,
+                        customer: {
+                          ...p.project.customer,
+                          director: e.target.value,
+                        },
+                      },
+                    }))
+                  }
+                  placeholder="ФИО директора"
+                  className="px-2.5 py-1.5 rounded-lg border border-graphite-300"
+                />
+              </div>
+              <input
+                type="text"
+                value={state.project.customer.address}
+                onChange={(e) =>
+                  setState((p) => ({
+                    ...p,
+                    project: {
+                      ...p.project,
+                      customer: {
+                        ...p.project.customer,
+                        address: e.target.value,
+                      },
+                    },
+                  }))
+                }
+                placeholder="Адрес"
+                className="w-full px-2.5 py-1.5 rounded-lg border border-graphite-300"
+              />
+            </div>
+
+            {/* 2. General Contractor */}
+            <div className="bg-white rounded-xl border border-graphite-200 p-4 shadow-sm space-y-2">
+              <div className="font-bold text-navy-950">2. Генподрядчик</div>
+              <input
+                type="text"
+                value={state.project.contractor.name}
+                onChange={(e) =>
+                  setState((p) => ({
+                    ...p,
+                    project: {
+                      ...p.project,
+                      contractor: {
+                        ...p.project.contractor,
+                        name: e.target.value,
+                      },
+                    },
+                  }))
+                }
+                className="w-full px-2.5 py-1.5 rounded-lg border border-graphite-300"
+              />
+              <div className="grid grid-cols-2 gap-2">
+                <input
+                  type="text"
+                  value={state.project.contractor.bin}
+                  onChange={(e) =>
+                    setState((p) => ({
+                      ...p,
+                      project: {
+                        ...p.project,
+                        contractor: {
+                          ...p.project.contractor,
+                          bin: e.target.value,
+                        },
+                      },
+                    }))
+                  }
+                  className="px-2.5 py-1.5 rounded-lg border border-graphite-300 font-mono"
+                />
+                <input
+                  type="text"
+                  value={state.project.contractor.director}
+                  onChange={(e) =>
+                    setState((p) => ({
+                      ...p,
+                      project: {
+                        ...p.project,
+                        contractor: {
+                          ...p.project.contractor,
+                          director: e.target.value,
+                        },
+                      },
+                    }))
+                  }
+                  className="px-2.5 py-1.5 rounded-lg border border-graphite-300"
+                />
+              </div>
+              <input
+                type="text"
+                value={state.project.contractor.address}
+                onChange={(e) =>
+                  setState((p) => ({
+                    ...p,
+                    project: {
+                      ...p.project,
+                      contractor: {
+                        ...p.project.contractor,
+                        address: e.target.value,
+                      },
+                    },
+                  }))
+                }
+                className="w-full px-2.5 py-1.5 rounded-lg border border-graphite-300"
+              />
+            </div>
+
+            {/* 3. Technical Supervision */}
+            <div className="bg-white rounded-xl border border-graphite-200 p-4 shadow-sm space-y-2">
+              <div className="font-bold text-navy-950">
+                3. Технический надзор
+              </div>
+              <input
+                type="text"
+                value={state.project.techSupervision.organization}
+                onChange={(e) =>
+                  setState((p) => ({
+                    ...p,
+                    project: {
+                      ...p.project,
+                      techSupervision: {
+                        ...p.project.techSupervision,
+                        organization: e.target.value,
+                      },
+                    },
+                  }))
+                }
+                placeholder="Организация технадзора"
+                className="w-full px-2.5 py-1.5 rounded-lg border border-graphite-300"
+              />
+              <input
+                type="text"
+                value={state.project.techSupervision.expert}
+                onChange={(e) =>
+                  setState((p) => ({
+                    ...p,
+                    project: {
+                      ...p.project,
+                      techSupervision: {
+                        ...p.project.techSupervision,
+                        expert: e.target.value,
+                      },
+                    },
+                  }))
+                }
+                placeholder="ФИО эксперта"
+                className="w-full px-2.5 py-1.5 rounded-lg border border-graphite-300"
+              />
+            </div>
+
+            {/* 4. Author Supervision */}
+            <div className="bg-white rounded-xl border border-graphite-200 p-4 shadow-sm space-y-2">
+              <div className="font-bold text-navy-950">
+                4. Авторский надзор (Проектировщик)
+              </div>
+              <input
+                type="text"
+                value={state.project.authorSupervision.organization}
+                onChange={(e) =>
+                  setState((p) => ({
+                    ...p,
+                    project: {
+                      ...p.project,
+                      authorSupervision: {
+                        ...p.project.authorSupervision,
+                        organization: e.target.value,
+                      },
+                    },
+                  }))
+                }
+                className="w-full px-2.5 py-1.5 rounded-lg border border-graphite-300"
+              />
+              <div className="grid grid-cols-2 gap-2">
+                <input
+                  type="text"
+                  value={state.project.authorSupervision.gslLicense}
+                  onChange={(e) =>
+                    setState((p) => ({
+                      ...p,
+                      project: {
+                        ...p.project,
+                        authorSupervision: {
+                          ...p.project.authorSupervision,
+                          gslLicense: e.target.value,
+                        },
+                      },
+                    }))
+                  }
+                  placeholder="ГСЛ №..."
+                  className="px-2.5 py-1.5 rounded-lg border border-graphite-300 font-mono"
+                />
+                <input
+                  type="text"
+                  value={state.project.authorSupervision.expert}
+                  onChange={(e) =>
+                    setState((p) => ({
+                      ...p,
+                      project: {
+                        ...p.project,
+                        authorSupervision: {
+                          ...p.project.authorSupervision,
+                          expert: e.target.value,
+                        },
+                      },
+                    }))
+                  }
+                  placeholder="ФИО эксперта"
+                  className="px-2.5 py-1.5 rounded-lg border border-graphite-300"
+                />
+              </div>
+            </div>
+          </div>
+
+          {/* Subcontractors Directory */}
+          <div className="bg-white rounded-xl border border-graphite-200 p-4 shadow-sm space-y-3">
+            <div className="text-sm font-bold text-navy-950">
+              Справочник субподрядчиков (привязываются к подразделам сметы)
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+              {state.project.subcontractors.map((sc) => (
+                <div
+                  key={sc.id}
+                  className="rounded-lg border border-graphite-200 bg-graphite-50/70 p-3 text-xs space-y-0.5"
+                >
+                  <div className="font-bold text-navy-950">{sc.name}</div>
+                  <div className="text-navy-700 font-medium">
+                    {sc.specialization}
+                  </div>
+                  <div className="text-[11px] text-graphite-500">
+                    Рук.: {sc.director} • {sc.phone}
+                  </div>
+                </div>
+              ))}
+            </div>
+            <div className="flex flex-wrap gap-2 pt-1 text-xs">
+              <input
+                type="text"
+                value={newSubName}
+                onChange={(e) => setNewSubName(e.target.value)}
+                placeholder="Новый субподрядчик (ИП / ТОО)"
+                className="px-2.5 py-1.5 rounded-lg border border-graphite-300 flex-1 min-w-[180px]"
+              />
+              <input
+                type="text"
+                value={newSubSpec}
+                onChange={(e) => setNewSubSpec(e.target.value)}
+                placeholder="Профиль (напр. КМ / ЭОМ)"
+                className="px-2.5 py-1.5 rounded-lg border border-graphite-300 w-44"
+              />
+              <input
+                type="text"
+                value={newSubDirector}
+                onChange={(e) => setNewSubDirector(e.target.value)}
+                placeholder="ФИО руководителя"
+                className="px-2.5 py-1.5 rounded-lg border border-graphite-300 w-44"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  if (!newSubName.trim()) return;
+                  setState((prev) => ({
+                    ...prev,
+                    project: {
+                      ...prev.project,
+                      subcontractors: [
+                        ...prev.project.subcontractors,
+                        {
+                          id: `sub-${Date.now()}`,
+                          name: newSubName.trim(),
+                          bin: "",
+                          director: newSubDirector.trim() || newSubName.trim(),
+                          specialization: newSubSpec.trim() || "СМР",
+                          phone: "",
+                        },
+                      ],
+                    },
+                  }));
+                  setNewSubName("");
+                  setNewSubSpec("");
+                  setNewSubDirector("");
+                }}
+                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-navy-900 text-white font-semibold"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Добавить</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ==================== TAB 2: MULTI-DISCIPLINE SANA ESTIMATES & RP ALBUMS ==================== */}
+      {activeTab === "estimates" && (
+        <div className="space-y-4">
+          {/* Building + Multi-Discipline Filter Strip */}
+          <div className="bg-white rounded-xl border border-graphite-200 p-3.5 shadow-sm space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setSelectedBuildingId("all")}
+                  className={`px-2.5 py-1 rounded-lg text-xs font-semibold border ${
+                    selectedBuildingId === "all"
+                      ? "bg-navy-900 text-white border-navy-900"
+                      : "bg-graphite-50 text-graphite-700 border-graphite-200"
+                  }`}
+                >
+                  Все здания
+                </button>
+                {state.project.buildings.map((b) => (
+                  <button
+                    key={b.id}
+                    type="button"
+                    onClick={() => setSelectedBuildingId(b.id)}
+                    className={`px-2.5 py-1 rounded-lg text-xs font-semibold border ${
+                      selectedBuildingId === b.id
+                        ? "bg-navy-900 text-white border-navy-900"
+                        : "bg-graphite-50 text-graphite-700 border-graphite-200"
+                    }`}
+                  >
+                    {b.name}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Marks Filter Bar */}
+            <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-graphite-100">
+              <button
+                type="button"
+                onClick={() => setSelectedDisciplineId("all")}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold border ${
+                  selectedDisciplineId === "all"
+                    ? "bg-sky-700 text-white border-sky-700"
+                    : "bg-white text-graphite-700 border-graphite-300 hover:bg-graphite-50"
+                }`}
+              >
+                Все разделы ({state.disciplines.length})
+              </button>
+              {state.disciplines
+                .filter(
+                  (d) =>
+                    selectedBuildingId === "all" ||
+                    d.buildingId === selectedBuildingId
+                )
+                .map((d) => {
+                  const active = selectedDisciplineId === d.id;
+                  const stat = analytics.byDiscipline.find(
+                    (x) => x.disciplineId === d.id
+                  );
+                  const hasBad =
+                    stat && stat.overpayKzt + stat.unbudgetedKzt > 0;
+                  return (
+                    <button
+                      key={d.id}
+                      type="button"
+                      onClick={() => setSelectedDisciplineId(d.id)}
+                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold border transition-colors ${
+                        active
+                          ? "bg-navy-900 text-white border-navy-900"
+                          : hasBad
+                          ? "bg-red-50 text-red-900 border-red-200 hover:bg-red-100"
+                          : "bg-white text-graphite-700 border-graphite-300 hover:bg-graphite-50"
+                      }`}
+                    >
+                      <span>{d.code}</span>
+                      {hasBad && (
+                        <span className="w-2 h-2 rounded-full bg-red-500" />
+                      )}
+                    </button>
+                  );
+                })}
+
+              <button
+                type="button"
+                onClick={() => setAddingDiscipline((v) => !v)}
+                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-bold border border-dashed border-navy-400 text-navy-900 hover:bg-navy-50"
+              >
+                <FolderPlus className="w-3.5 h-3.5" />
+                <span>+ Добавить раздел</span>
+              </button>
+            </div>
+
+            {addingDiscipline && (
+              <div className="p-3 rounded-lg bg-navy-50/70 border border-navy-200 flex flex-wrap items-center gap-2 text-xs">
+                <select
+                  value={newMarkBuildingId}
+                  onChange={(e) => setNewMarkBuildingId(e.target.value)}
+                  className="px-2.5 py-1.5 rounded-lg border border-graphite-300 bg-white"
+                >
+                  {state.project.buildings.map((b) => (
+                    <option key={b.id} value={b.id}>
+                      {b.name}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  value={newMarkCode}
+                  onChange={(e) => setNewMarkCode(e.target.value)}
+                  className="px-2.5 py-1.5 rounded-lg border border-graphite-300 bg-white font-semibold"
+                >
+                  {STANDARD_DISCIPLINE_MARKS.map((m) => (
+                    <option key={m.code} value={m.code}>
+                      {m.code} — {m.title}
+                    </option>
+                  ))}
+                </select>
+                <input
+                  type="text"
+                  value={customMarkCode}
+                  onChange={(e) => setCustomMarkCode(e.target.value)}
+                  placeholder="Или своя марка (напр. АТХ)"
+                  className="px-2.5 py-1.5 rounded-lg border border-graphite-300 bg-white w-48"
+                />
+                <button
+                  type="button"
+                  onClick={handleAddDiscipline}
+                  className="px-3.5 py-1.5 rounded-lg bg-navy-900 text-white font-semibold"
+                >
+                  Создать раздел
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* Discipline Cards (SANA Estimate Tree + Linked RP Graphic Sheets + 1-Click ASR) */}
+          {visibleDisciplines.map((disc) => {
+            const buildingName =
+              state.project.buildings.find((b) => b.id === disc.buildingId)
+                ?.name || "Здание";
+            const discAlbums = state.albums.filter(
+              (a) => a.disciplineId === disc.id
+            );
+            const discSheets = state.sheets.filter(
+              (s) => s.disciplineId === disc.id
+            );
+            const graphicSheets = discSheets.filter((s) => s.isGraphic);
+            const filteredOutCount = discSheets.length - graphicSheets.length;
+
+            return (
+              <div
+                key={disc.id}
+                className="bg-white rounded-2xl border border-graphite-200 shadow-sm overflow-hidden"
+              >
+                {/* Discipline Header */}
+                <div className="px-4 py-3 bg-graphite-50 border-b border-graphite-200 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="px-2.5 py-1 rounded-lg bg-navy-900 text-white text-xs font-extrabold">
+                      {disc.code}
+                    </span>
+                    <div className="min-w-0">
+                      <div className="text-sm font-bold text-navy-950 truncate">
+                        {disc.title}
+                      </div>
+                      <div className="text-[11px] text-graphite-500">
+                        {buildingName} • Смет: {disc.estimateFiles.length} •
+                        Альбомов РП: {discAlbums.length} (графических листов:{" "}
+                        {graphicSheets.length}, отфильтровано спецификаций:{" "}
+                        {filteredOutCount})
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setUploadTargetDiscId(disc.id);
+                        sanaUploadRef.current?.click();
+                      }}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold"
+                    >
+                      <Upload className="w-3.5 h-3.5" />
+                      <span>Смета SANA (Excel/PDF)</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setUploadTargetDiscId(disc.id);
+                        rpUploadRef.current?.click();
+                      }}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-navy-300 bg-white hover:bg-navy-50 text-navy-900 text-[11px] font-semibold"
+                    >
+                      <FileText className="w-3.5 h-3.5 text-navy-700" />
+                      <span>Альбом РП (PDF)</span>
+                    </button>
+                  </div>
+                </div>
+
+                {/* Graphic Blueprints Strip for THIS Discipline ONLY */}
+                {graphicSheets.length > 0 && (
+                  <div className="px-4 py-3 bg-sky-50/40 border-b border-graphite-200 space-y-2">
+                    <div className="text-[11px] font-bold text-navy-900">
+                      Графические листы альбома РП марки {disc.code} (текстовые
+                      ведомости и спецификации автоматически отфильтрованы):
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                      {graphicSheets.map((sh) => (
+                        <div
+                          key={sh.id}
+                          className="rounded-lg border border-sky-200 bg-white p-2 space-y-1.5"
+                        >
+                          <BlueprintVectorPreview
+                            sheet={sh}
+                            albumCode={discAlbums[0]?.albumCode}
+                            designerOrg={
+                              state.project.authorSupervision.organization
+                            }
+                            designerLicense={
+                              state.project.authorSupervision.gslLicense
+                            }
+                            compact
+                          />
+                          <div className="text-[11px] font-bold text-navy-950 leading-snug">
+                            Лист {sh.sheetNumber} — {sh.title}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* Sections & Subsections SANA Tree */}
+                <div className="p-3 sm:p-4 space-y-4">
+                  {disc.sections.map((sec) => (
+                    <div key={sec.id} className="space-y-3">
+                      <div className="text-xs font-extrabold uppercase tracking-wider text-navy-800 border-b border-graphite-200 pb-1">
+                        {sec.title}
+                      </div>
+
+                      {sec.subsections.map((sub) => {
+                        const subCerts = state.certificates.filter(
+                          (c) => c.subsectionId === sub.id
+                        );
+                        const checkedCount = sub.items.filter(
+                          (i) => checkedItems[i.id]
+                        ).length;
+                        const closedCount = sub.items.filter((i) =>
+                          Boolean(i.closedInAsrId)
+                        ).length;
+
+                        return (
+                          <div
+                            key={sub.id}
+                            className="rounded-xl border border-graphite-200 overflow-hidden"
+                          >
+                            {/* Subsection Action Header (Mobile-First 1-Click ASR!) */}
+                            <div className="px-3.5 py-2.5 bg-graphite-50/90 border-b border-graphite-200 flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
+                              <div className="space-y-1 min-w-0">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <span className="px-2 py-0.5 rounded bg-navy-100 text-navy-950 text-xs font-extrabold">
+                                    {sub.code}
+                                  </span>
+                                  <span className="text-xs font-bold text-navy-950">
+                                    {sub.title}
+                                  </span>
+                                  {closedCount > 0 && (
+                                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10.5px] font-bold">
+                                      <CheckCircle2 className="w-3 h-3" />
+                                      Закрыто АСР: {closedCount}/
+                                      {sub.items.length}
+                                    </span>
+                                  )}
+                                </div>
+
+                                <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                                  <select
+                                    value={sub.subcontractorId || ""}
+                                    onChange={(e) =>
+                                      handleAssignSubcontractor(
+                                        disc.id,
+                                        sub.id,
+                                        e.target.value || null
+                                      )
+                                    }
+                                    className="px-2 py-0.5 rounded border border-graphite-300 bg-white text-[11px] font-medium text-graphite-700"
+                                  >
+                                    <option value="">
+                                      Субподрядчик не назначен
+                                    </option>
+                                    {state.project.subcontractors.map((sc) => (
+                                      <option key={sc.id} value={sc.id}>
+                                        Субподрядчик: {sc.name}
+                                      </option>
+                                    ))}
+                                  </select>
+
+                                  {/* Linked Graphic RP Sheets toggles */}
+                                  {graphicSheets.map((sh) => {
+                                    const linked =
+                                      sub.linkedSheetIds.includes(sh.id);
+                                    return (
+                                      <button
+                                        key={sh.id}
+                                        type="button"
+                                        onClick={() =>
+                                          handleToggleSheetLink(
+                                            disc.id,
+                                            sub.id,
+                                            sh.id
+                                          )
+                                        }
+                                        className={`px-2 py-0.5 rounded-full text-[10.5px] font-semibold border transition-colors ${
+                                          linked
+                                            ? "bg-sky-100 text-sky-900 border-sky-300"
+                                            : "bg-white text-graphite-500 border-graphite-300"
+                                        }`}
+                                      >
+                                        {linked ? "✓ " : "+ "}Лист{" "}
+                                        {sh.sheetNumber} РП
+                                      </button>
+                                    );
+                                  })}
+
+                                  <span className="text-[10.5px] text-graphite-500">
+                                    Сертификатов: {subCerts.length}
+                                  </span>
+                                </div>
+                              </div>
+
+                              <button
+                                type="button"
+                                disabled={sub.items.length === 0}
+                                onClick={() => handleGenerateAsr(sub.id)}
+                                className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm shrink-0 disabled:opacity-45"
+                              >
+                                <FileCheck2 className="w-4 h-4" />
+                                <span>
+                                  Сформировать АСР
+                                  {checkedCount > 0 ? ` (${checkedCount})` : ""}
+                                </span>
+                              </button>
+                            </div>
+
+                            {/* 9-Column SANA Items Table */}
+                            {sub.items.length === 0 ? (
+                              <div className="p-4 text-center text-xs text-graphite-500">
+                                Позиций пока нет — загрузите смету SANA (Excel /
+                                PDF) в этот раздел.
+                              </div>
+                            ) : (
+                              <div className="overflow-x-auto">
+                                <table className="w-full text-[11.5px] border-collapse">
+                                  <thead>
+                                    <tr className="bg-white border-b border-graphite-200 text-[10.5px] text-graphite-500">
+                                      <th className="px-2 py-2 w-8 text-center">
+                                        ✓
+                                      </th>
+                                      <th className="px-2 py-2 text-left">
+                                        Поз / Шифр SANA
+                                      </th>
+                                      <th className="px-2 py-2 text-left min-w-[210px]">
+                                        Наименование работ и затрат
+                                      </th>
+                                      <th className="px-2 py-2 text-right">
+                                        План
+                                      </th>
+                                      <th className="px-2 py-2 text-right">
+                                        Цена (₸)
+                                      </th>
+                                      <th className="px-2 py-2 text-right bg-red-50/30">
+                                        Факт
+                                      </th>
+                                      <th className="px-2 py-2 text-right bg-red-50/30">
+                                        Отклонение
+                                      </th>
+                                      <th className="px-2 py-2 text-left">
+                                        Страна
+                                      </th>
+                                    </tr>
+                                  </thead>
+                                  <tbody className="divide-y divide-graphite-100">
+                                    {sub.items.map((it) => {
+                                      const planTot = Math.round(
+                                        it.planQty * it.unitPriceKzt
+                                      );
+                                      const factTot = Math.round(
+                                        it.factQty * it.factUnitPriceKzt
+                                      );
+                                      const diff = factTot - planTot;
+                                      const isOverpay = diff > 500;
+                                      const isUnder =
+                                        it.kind === "MATERIAL" &&
+                                        it.planQty > 0 &&
+                                        it.factQty < it.planQty * 0.9;
+
+                                      return (
+                                        <tr
+                                          key={it.id}
+                                          className={
+                                            it.closedInAsrId
+                                              ? "bg-emerald-50/40"
+                                              : isOverpay
+                                              ? "bg-red-50/40"
+                                              : isUnder
+                                              ? "bg-amber-50/40"
+                                              : ""
+                                          }
+                                        >
+                                          <td className="px-2 py-2 text-center align-top">
+                                            <input
+                                              type="checkbox"
+                                              checked={Boolean(
+                                                checkedItems[it.id]
+                                              )}
+                                              onChange={(e) =>
+                                                setCheckedItems((prev) => ({
+                                                  ...prev,
+                                                  [it.id]: e.target.checked,
+                                                }))
+                                              }
+                                              className="rounded border-graphite-300 text-emerald-600"
+                                            />
+                                          </td>
+                                          <td className="px-2 py-2 align-top whitespace-nowrap">
+                                            <div className="font-mono text-[10.5px] font-semibold text-navy-900">
+                                              {it.normCode || it.localPosNo}
+                                            </div>
+                                            <span
+                                              className={`inline-block mt-0.5 px-1.5 py-0.2 rounded text-[9.5px] font-bold ${
+                                                it.kind === "WORK"
+                                                  ? "bg-navy-100 text-navy-900"
+                                                  : "bg-amber-100 text-amber-900"
+                                              }`}
+                                            >
+                                              {it.kind === "WORK"
+                                                ? "Работа"
+                                                : "Материал"}
+                                            </span>
+                                          </td>
+                                          <td className="px-2 py-2 align-top">
+                                            <div className="font-medium text-graphite-900 leading-snug">
+                                              {it.name}
+                                            </div>
+                                            {it.closedInAsrId && (
+                                              <span className="inline-flex items-center gap-0.5 mt-0.5 text-[10px] font-bold text-emerald-700">
+                                                <CheckCircle2 className="w-3 h-3" />
+                                                Закрыто в АСР
+                                              </span>
+                                            )}
+                                          </td>
+                                          <td className="px-2 py-2 text-right align-top font-mono whitespace-nowrap">
+                                            <div className="font-semibold text-navy-950">
+                                              {it.planQty} {it.unit}
+                                            </div>
+                                            <div className="text-[10px] text-graphite-500">
+                                              {fmtKzt(planTot)} ₸
+                                            </div>
+                                          </td>
+                                          <td className="px-2 py-2 text-right align-top font-mono whitespace-nowrap text-graphite-700">
+                                            {fmtKzt(it.unitPriceKzt)}
+                                          </td>
+                                          <td className="px-2 py-2 text-right align-top bg-red-50/20 whitespace-nowrap">
+                                            <input
+                                              type="number"
+                                              step="any"
+                                              value={it.factQty}
+                                              onChange={(e) =>
+                                                handleUpdateLineItemFact(
+                                                  disc.id,
+                                                  sub.id,
+                                                  it.id,
+                                                  {
+                                                    factQty:
+                                                      Number(e.target.value) ||
+                                                      0,
+                                                  }
+                                                )
+                                              }
+                                              className={`w-16 text-right font-mono px-1 py-0.5 rounded border text-[11px] ${
+                                                isOverpay
+                                                  ? "border-red-400 bg-white text-red-800 font-bold"
+                                                  : "border-graphite-200 bg-white"
+                                              }`}
+                                            />
+                                            <div className="mt-0.5">
+                                              <input
+                                                type="number"
+                                                step="100"
+                                                value={it.factUnitPriceKzt}
+                                                onChange={(e) =>
+                                                  handleUpdateLineItemFact(
+                                                    disc.id,
+                                                    sub.id,
+                                                    it.id,
+                                                    {
+                                                      factUnitPriceKzt:
+                                                        Number(
+                                                          e.target.value
+                                                        ) || 0,
+                                                    }
+                                                  )
+                                                }
+                                                className="w-20 text-right font-mono px-1 py-0.5 rounded border border-graphite-200 bg-white text-[10px] text-graphite-700"
+                                              />
+                                            </div>
+                                          </td>
+                                          <td className="px-2 py-2 text-right align-top bg-red-50/20 whitespace-nowrap font-mono">
+                                            {isOverpay ? (
+                                              <span className="font-extrabold text-red-700">
+                                                +{fmtKzt(diff)} ₸
+                                              </span>
+                                            ) : isUnder ? (
+                                              <span className="font-bold text-amber-800">
+                                                Недорасход
+                                              </span>
+                                            ) : (
+                                              <span className="text-emerald-700 font-semibold">
+                                                OK
+                                              </span>
+                                            )}
+                                          </td>
+                                          <td className="px-2 py-2 align-top text-[10.5px] text-graphite-500 whitespace-nowrap">
+                                            {it.originCountry}
+                                          </td>
+                                        </tr>
+                                      );
+                                    })}
+                                  </tbody>
+                                </table>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* ==================== TAB 3: ASR PACKAGES & CONSOLIDATED AVR (FORM 2 / APP 3-1) ==================== */}
+      {activeTab === "docs" && (
+        <div className="space-y-5">
+          {/* Generated ASR PDF Packages */}
+          <div className="bg-white rounded-xl border border-graphite-200 p-4 shadow-sm space-y-3">
+            <h2 className="text-sm font-bold text-navy-950">
+              Сформированные пакеты АСР (Бланк РК + Исп. схема + Сертификаты)
+            </h2>
+            {state.asrPackages.length === 0 ? (
+              <p className="text-xs text-graphite-500">
+                Отметьте выполненные позиции во вкладке «Сметы SANA & РП» и
+                нажмите «Сформировать АСР».
+              </p>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+                {state.asrPackages.map((asr) => (
+                  <div
+                    key={asr.id}
+                    className="rounded-xl border border-emerald-200 bg-emerald-50/40 p-3 flex flex-col justify-between gap-2"
+                  >
+                    <div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-extrabold text-navy-950">
+                          {asr.actNumber}
+                        </span>
+                        <span className="px-2 py-0.5 rounded bg-navy-900 text-white text-[10px] font-bold">
+                          {asr.disciplineCode}
+                        </span>
+                      </div>
+                      <div className="text-xs font-semibold text-graphite-800 mt-1">
+                        {asr.subsectionCode} — {asr.subsectionTitle}
+                      </div>
+                      <div className="text-[10.5px] text-graphite-500 mt-1">
+                        Дата: {asr.actDate} • Позиций: {asr.itemIds.length} •
+                        Схем РП: {asr.linkedSheetIds.length} • Сертификатов:{" "}
+                        {asr.certificateIds.length}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setOpenAsrModalId(asr.id)}
+                      className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-navy-900 hover:bg-navy-800 text-white text-xs font-semibold"
+                    >
+                      <FileCheck2 className="w-3.5 h-3.5 text-emerald-300" />
+                      <span>Открыть и скачать PDF-пакет</span>
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Consolidated Multi-Discipline AVR (Form 2 / Appendix 3-1) */}
+          <div className="bg-white rounded-xl border border-graphite-200 p-4 shadow-sm space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-graphite-100 pb-3">
+              <div>
+                <h2 className="text-sm font-bold text-navy-950">
+                  Сводный АВР (Форма 2 / Приложение 3-1 РК) — мультираздельный
+                </h2>
+                <p className="text-xs text-graphite-500">
+                  Выберите подразделы одного или сразу нескольких разделов (АС +
+                  ОВ + ВК) за отчётный период
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={selectedAvrItems.length === 0}
+                  onClick={() =>
+                    exportConsolidatedAvrToExcel({
+                      project: state.project,
+                      avrNumber,
+                      periodLabel: avrPeriod,
+                      selectedMarks: selectedAvrMarks,
+                      items: selectedAvrItems,
+                      settings: state.project.avrSettings,
+                    })
+                  }
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold disabled:opacity-45"
+                >
+                  <FileSpreadsheet className="w-3.5 h-3.5" />
+                  <span>Экспорт АВР (Excel .xlsx)</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={selectedAvrItems.length === 0 || exportingAvrPdf}
+                  onClick={async () => {
+                    setExportingAvrPdf(true);
+                    try {
+                      await exportA4ElementToPdf(
+                        avrPrintRef.current,
+                        `AVR_Forma2_${selectedAvrMarks.join("_")}.pdf`
+                      );
+                    } finally {
+                      setExportingAvrPdf(false);
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-navy-900 hover:bg-navy-800 text-white text-xs font-semibold disabled:opacity-45"
+                >
+                  {exportingAvrPdf ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Download className="w-3.5 h-3.5" />
+                  )}
+                  <span>Скачать АВР (PDF)</span>
+                </button>
+              </div>
+            </div>
+
+            {/* AVR Period + Multi-Discipline Subsection Checkboxes + RK Formula Settings */}
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+              <div className="lg:col-span-5 space-y-3 text-xs">
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="block text-[11px] font-semibold text-graphite-600 mb-1">
+                      Номер АВР
+                    </label>
+                    <input
+                      type="text"
+                      value={avrNumber}
+                      onChange={(e) => setAvrNumber(e.target.value)}
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-graphite-300"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-graphite-600 mb-1">
+                      Отчётный период
+                    </label>
+                    <input
+                      type="text"
+                      value={avrPeriod}
+                      onChange={(e) => setAvrPeriod(e.target.value)}
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-graphite-300"
+                    />
+                  </div>
+                </div>
+
+                {/* Subsection Selector across ALL disciplines */}
+                <div className="space-y-1.5">
+                  <div className="text-[11px] font-bold text-navy-950">
+                    Включить в сводный АВР подразделы:
+                  </div>
+                  <div className="space-y-1 max-h-[210px] overflow-y-auto pr-1">
+                    {allSubsectionsFlat.map((sub) => {
+                      const checked = selectedAvrSubIds.includes(
+                        sub.subsectionId
+                      );
+                      return (
+                        <label
+                          key={sub.subsectionId}
+                          className={`flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border cursor-pointer ${
+                            checked
+                              ? "bg-navy-50 border-navy-300"
+                              : "bg-white border-graphite-200"
+                          }`}
+                        >
+                          <span className="flex items-center gap-2 min-w-0">
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={(e) =>
+                                setSelectedAvrSubIds((prev) =>
+                                  e.target.checked
+                                    ? [...prev, sub.subsectionId]
+                                    : prev.filter(
+                                        (id) => id !== sub.subsectionId
+                                      )
+                                )
+                              }
+                              className="rounded border-graphite-300 text-navy-900"
+                            />
+                            <span className="px-1.5 py-0.5 rounded bg-navy-900 text-white text-[10px] font-bold">
+                              {sub.disciplineCode}
+                            </span>
+                            <span className="font-semibold text-navy-950 truncate">
+                              {sub.subsectionCode}
+                            </span>
+                          </span>
+                          <span className="text-[10.5px] text-graphite-500 shrink-0">
+                            {sub.items.length} поз.
+                          </span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Configurable RK Final Block Coefficients */}
+                <div className="rounded-xl bg-graphite-50 border border-graphite-200 p-3 space-y-2">
+                  <div className="text-[11px] font-bold text-navy-950">
+                    Итоговый расчётный блок РК (настраиваемый):
+                  </div>
+                  <div className="grid grid-cols-3 gap-2 text-[11px]">
+                    <div>
+                      <label className="block text-[10px] text-graphite-600">
+                        ОПЗ (%)
+                      </label>
+                      <input
+                        type="number"
+                        step="0.1"
+                        value={state.project.avrSettings.overheadPercent}
+                        onChange={(e) =>
+                          setState((p) => ({
+                            ...p,
+                            project: {
+                              ...p.project,
+                              avrSettings: {
+                                ...p.project.avrSettings,
+                                overheadPercent: Number(e.target.value) || 0,
+                              },
+                            },
+                          }))
+                        }
+                        className="w-full px-2 py-1 rounded border border-graphite-300 bg-white font-mono"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] text-graphite-600">
+                        Сметн. приб. (%)
+                      </label>
+                      <input
+                        type="number"
+                        step="0.1"
+                        value={state.project.avrSettings.profitPercent}
+                        onChange={(e) =>
+                          setState((p) => ({
+                            ...p,
+                            project: {
+                              ...p.project,
+                              avrSettings: {
+                                ...p.project.avrSettings,
+                                profitPercent: Number(e.target.value) || 0,
+                              },
+                            },
+                          }))
+                        }
+                        className="w-full px-2 py-1 rounded border border-graphite-300 bg-white font-mono"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] text-graphite-600">
+                        Непредвид. (%)
+                      </label>
+                      <input
+                        type="number"
+                        step="0.1"
+                        value={state.project.avrSettings.contingencyPercent}
+                        onChange={(e) =>
+                          setState((p) => ({
+                            ...p,
+                            project: {
+                              ...p.project,
+                              avrSettings: {
+                                ...p.project.avrSettings,
+                                contingencyPercent: Number(e.target.value) || 0,
+                              },
+                            },
+                          }))
+                        }
+                        className="w-full px-2 py-1 rounded border border-graphite-300 bg-white font-mono"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] text-graphite-600">
+                        Кпер
+                      </label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        value={state.project.avrSettings.kPer}
+                        onChange={(e) =>
+                          setState((p) => ({
+                            ...p,
+                            project: {
+                              ...p.project,
+                              avrSettings: {
+                                ...p.project.avrSettings,
+                                kPer: Number(e.target.value) || 1,
+                              },
+                            },
+                          }))
+                        }
+                        className="w-full px-2 py-1 rounded border border-graphite-300 bg-white font-mono"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] text-graphite-600">
+                        Пониж. К
+                      </label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        value={state.project.avrSettings.kDiscount}
+                        onChange={(e) =>
+                          setState((p) => ({
+                            ...p,
+                            project: {
+                              ...p.project,
+                              avrSettings: {
+                                ...p.project.avrSettings,
+                                kDiscount: Number(e.target.value) || 1,
+                              },
+                            },
+                          }))
+                        }
+                        className="w-full px-2 py-1 rounded border border-graphite-300 bg-white font-mono"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] text-graphite-600">
+                        НДС (%)
+                      </label>
+                      <input
+                        type="number"
+                        step="1"
+                        value={state.project.avrSettings.vatPercent}
+                        onChange={(e) =>
+                          setState((p) => ({
+                            ...p,
+                            project: {
+                              ...p.project,
+                              avrSettings: {
+                                ...p.project.avrSettings,
+                                vatPercent: Number(e.target.value) || 0,
+                              },
+                            },
+                          }))
+                        }
+                        className="w-full px-2 py-1 rounded border border-graphite-300 bg-white font-mono"
+                      />
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Live Printable Form 2 AVR Sheet */}
+              <div className="lg:col-span-7 overflow-auto rounded-xl border border-graphite-300 bg-graphite-100 p-3">
+                <div
+                  ref={avrPrintRef}
+                  data-a4-page="true"
+                  className="bg-white text-black p-5 shadow-md mx-auto box-border"
+                  style={{
+                    minWidth: "580px",
+                    fontFamily: '"Times New Roman", Times, Georgia, serif',
+                  }}
+                >
+                  <div className="text-right text-[9pt] text-slate-600">
+                    Приложение 3-1 (Форма 2В) • РК
+                  </div>
+                  <h3 className="text-[12.5pt] font-bold text-center uppercase mt-1">
+                    СВОДНЫЙ АКТ ВЫПОЛНЕННЫХ РАБОТ (АВР) {avrNumber}
+                  </h3>
+                  <div className="text-center text-[9.5pt] mb-2">
+                    За период: {avrPeriod} • Разделы:{" "}
+                    <strong>{selectedAvrMarks.join(", ") || "—"}</strong>
+                  </div>
+                  <div className="text-[9pt] space-y-0.5 mb-3 border-b border-black/30 pb-2">
+                    <div>
+                      <strong>Объект:</strong> {state.project.name} (
+                      {state.project.address})
+                    </div>
+                    <div>
+                      <strong>Договор:</strong> {state.project.contractNumber}{" "}
+                      от {state.project.contractDate} •{" "}
+                      <strong>Заказчик:</strong> {state.project.customer.name}{" "}
+                      • <strong>Генподрядчик:</strong>{" "}
+                      {state.project.contractor.name}
+                    </div>
+                  </div>
+
+                  <table className="w-full border-collapse border border-black/60 text-[8.5pt]">
+                    <thead>
+                      <tr className="bg-slate-100">
+                        <th className="border border-black/60 px-1 py-1">№</th>
+                        <th className="border border-black/60 px-1 py-1 text-left">
+                          Марка / Шифр
+                        </th>
+                        <th className="border border-black/60 px-1 py-1 text-left">
+                          Наименование
+                        </th>
+                        <th className="border border-black/60 px-1 py-1 text-right">
+                          Кол-во
+                        </th>
+                        <th className="border border-black/60 px-1 py-1 text-right">
+                          Сумма, ₸
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {selectedAvrItems.map((it, idx) => (
+                        <tr key={`${it.id}-${idx}`}>
+                          <td className="border border-black/60 px-1 py-0.5 text-center">
+                            {idx + 1}
+                          </td>
+                          <td className="border border-black/60 px-1 py-0.5 font-mono text-[8pt]">
+                            {it.disciplineCode} / {it.normCode}
+                          </td>
+                          <td className="border border-black/60 px-1 py-0.5">
+                            {it.name}
+                          </td>
+                          <td className="border border-black/60 px-1 py-0.5 text-right whitespace-nowrap">
+                            {it.planQty} {it.unit}
+                          </td>
+                          <td className="border border-black/60 px-1 py-0.5 text-right font-mono whitespace-nowrap">
+                            {fmtKzt(it.planQty * it.unitPriceKzt)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+
+                  {/* RK Final Financial Block */}
+                  <div className="mt-3 ml-auto max-w-md space-y-1 text-[9.5pt]">
+                    <div className="flex justify-between">
+                      <span>Всего по позициям:</span>
+                      <span className="font-mono font-semibold">
+                        {fmtKzt(avrCalc.baseTotal)} ₸
+                      </span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span>
+                        Общеплощадочные затраты (
+                        {state.project.avrSettings.overheadPercent}%):
+                      </span>
+                      <span className="font-mono">
+                        {fmtKzt(avrCalc.overheadKzt)} ₸
+                      </span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span>
+                        Сметная прибыль (
+                        {state.project.avrSettings.profitPercent}%):
+                      </span>
+                      <span className="font-mono">
+                        {fmtKzt(avrCalc.profitKzt)} ₸
+                      </span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span>
+                        Непредвиденные работы и затраты (
+                        {state.project.avrSettings.contingencyPercent}%):
+                      </span>
+                      <span className="font-mono">
+                        {fmtKzt(avrCalc.contingencyKzt)} ₸
+                      </span>
+                    </div>
+                    <div className="flex justify-between text-slate-700">
+                      <span>
+                        С учётом Кпер={state.project.avrSettings.kPer} и К=
+                        {state.project.avrSettings.kDiscount}:
+                      </span>
+                      <span className="font-mono font-semibold">
+                        {fmtKzt(avrCalc.afterKDiscount)} ₸
+                      </span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span>
+                        НДС ({state.project.avrSettings.vatPercent}%):
+                      </span>
+                      <span className="font-mono">
+                        {fmtKzt(avrCalc.vatKzt)} ₸
+                      </span>
+                    </div>
+                    <div className="flex justify-between text-[11pt] font-bold border-t-2 border-black pt-1 mt-1">
+                      <span>ИТОГО К ОПЛАТЕ (с НДС):</span>
+                      <span className="font-mono">
+                        {fmtKzt(avrCalc.grandTotal)} ₸
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* 4-Side Signatures Block */}
+                  <div className="mt-5 pt-2 border-t border-black/40 grid grid-cols-2 gap-3 text-[8.5pt]">
+                    <div>
+                      <strong>Заказчик:</strong> {state.project.customer.name}
+                      <br />
+                      {state.project.customer.director} ______________
+                    </div>
+                    <div>
+                      <strong>Генподрядчик:</strong>{" "}
+                      {state.project.contractor.name}
+                      <br />
+                      {state.project.contractor.director} ______________
+                    </div>
+                    <div>
+                      <strong>Технадзор:</strong>{" "}
+                      {state.project.techSupervision.organization}
+                      <br />
+                      {state.project.techSupervision.expert} ______________
+                    </div>
+                    <div>
+                      <strong>Авторский надзор:</strong>{" "}
+                      {state.project.authorSupervision.organization} (
+                      {state.project.authorSupervision.gslLicense})
+                      <br />
+                      {state.project.authorSupervision.expert} ______________
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ==================== TAB 4: ACCOUNTING & OVERPAYMENTS & AI REPORTS ==================== */}
+      {activeTab === "overpayments" && (
+        <AccountingOverpaymentsTab
+          state={state}
+          analytics={analytics}
+          onAddInvoice={handleAddInvoice}
+          onDeleteInvoice={handleDeleteInvoice}
+          onAddCertificate={handleAddCertificate}
+          onDeleteCertificate={handleDeleteCertificate}
+        />
+      )}
+
+      {/* ==================== TAB 5: SUPPLY CHAIN & RBAC ACCEPTANCE ==================== */}
+      {activeTab === "supply" && (
+        <SupplyChainRoleTab
+          state={state}
+          activeRole={activeRole}
+          onChangeRole={setActiveRole}
+          onAddSupplyRequest={handleAddSupplyRequest}
+          onUpdateSupplyRequest={handleUpdateSupplyRequest}
+        />
+      )}
+
+      {/* 1-CLICK ASR PRINT PACKAGE MODAL */}
+      {activeAsr &&
+        (() => {
+          const found = findDisciplineAndSubsection(
+            state.disciplines,
+            activeAsr.subsectionId
+          );
+          const bldName =
+            state.project.buildings.find((b) => b.id === activeAsr.buildingId)
+              ?.name || "Здание АБК";
+          const asrItems =
+            found?.subsection.items.filter((i) =>
+              activeAsr.itemIds.includes(i.id)
+            ) ?? [];
+          const asrSheets = state.sheets.filter((s) =>
+            activeAsr.linkedSheetIds.includes(s.id)
+          );
+          const asrCerts = state.certificates.filter((c) =>
+            activeAsr.certificateIds.includes(c.id)
+          );
+          const asrSub =
+            state.project.subcontractors.find(
+              (sc) => sc.id === activeAsr.subcontractorId
+            ) ?? null;
+          const albumCode = state.albums.find(
+            (a) => a.disciplineId === activeAsr.disciplineId
+          )?.albumCode;
+
+          return (
+            <AsrPrintPackageModal
+              asr={activeAsr}
+              project={state.project}
+              buildingName={bldName}
+              items={asrItems}
+              sheets={asrSheets}
+              certificates={asrCerts}
+              subcontractor={asrSub}
+              albumCode={albumCode}
+              onClose={() => setOpenAsrModalId(null)}
+            />
+          );
+        })()}
+
+      {/* MOBILE-FIRST STICKY BOTTOM PWA NAVIGATION BAR */}
+      <nav
+        aria-label="Мобильная навигация ПТО"
+        className="fixed bottom-0 inset-x-0 z-40 bg-white/95 backdrop-blur border-t border-graphite-200 px-1 py-1.5 grid grid-cols-5 gap-1 md:hidden print:hidden shadow-lg"
+      >
+        {tabs.map((tab) => {
+          const Icon = tab.icon;
+          const active = activeTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setActiveTab(tab.id)}
+              className={`relative flex flex-col items-center justify-center py-1 rounded-lg text-[10px] font-bold transition-colors ${
+                active
+                  ? "bg-navy-900 text-white"
+                  : "text-graphite-600 hover:bg-graphite-100"
+              }`}
+            >
+              <Icon className="w-4 h-4 mb-0.5" />
+              <span className="truncate max-w-full">{tab.mobileLabel}</span>
+              {tab.id === "overpayments" && analytics.totalLossRiskKzt > 0 && (
+                <span className="absolute top-1 right-2 w-2 h-2 rounded-full bg-red-600" />
+              )}
+            </button>
+          );
+        })}
+      </nav>
+    </div>
+  );
+}

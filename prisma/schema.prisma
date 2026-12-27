@@ -1,0 +1,434 @@
+// =============================================================================
+// aBRIGADA — Multi-Tenant Construction PTO, SANA Estimates, ASR/AVR & Supply DB
+// Target: PostgreSQL / Supabase (Prisma ORM)
+// Standards: Republic of Kazakhstan (Appendix 3-1, SANA, KZT ₸, VAT 16%)
+// =============================================================================
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  DIRECTOR    // Руководитель
+  PTO         // Инженер ПТО
+  ACCOUNTANT  // Бухгалтер
+  SUPPLIER    // Снабженец
+  FOREMAN     // Прораб
+  CONTRACTOR  // Подрядчик / Субподрядчик
+}
+
+enum EstimateItemKind {
+  WORK
+  MATERIAL
+}
+
+enum BlueprintSheetType {
+  GRAPHIC_PLAN
+  GRAPHIC_SECTION
+  GRAPHIC_AXONOMETRIC
+  GRAPHIC_SCHEME
+  TEXT_SPECIFICATION
+  TITLE_LIST
+}
+
+enum AsrStatus {
+  DRAFT
+  ISSUED
+  SIGNED
+}
+
+enum AvrStatus {
+  DRAFT
+  SUBMITTED
+  APPROVED
+  PAID
+}
+
+// -----------------------------------------------------------------------------
+// 1. Multi-Tenant Organization & RBAC Users
+// -----------------------------------------------------------------------------
+model Tenant {
+  id        String       @id @default(cuid())
+  name      String
+  bin       String?
+  createdAt DateTime     @default(now())
+  updatedAt DateTime     @updatedAt
+
+  users     TenantUser[]
+  projects  Project[]
+}
+
+model TenantUser {
+  id           String   @id @default(cuid())
+  tenantId     String
+  email        String   @unique
+  fullName     String
+  position     String?
+  role         UserRole @default(PTO)
+  passwordHash String
+  createdAt    DateTime @default(now())
+
+  tenant       Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId])
+}
+
+// -----------------------------------------------------------------------------
+// 2. Project Card (Filled Once) + 4 Official Sides + Subcontractors
+// -----------------------------------------------------------------------------
+model Project {
+  id                  String   @id @default(cuid())
+  tenantId            String
+  name                String
+  address             String
+  contractNumber      String
+  contractDate        String
+
+  // 1. Заказчик
+  customerName        String
+  customerBin         String
+  customerAddress     String
+  customerDirector    String
+
+  // 2. Генподрядчик
+  contractorName      String
+  contractorBin       String
+  contractorAddress   String
+  contractorDirector  String
+
+  // 3. Технический надзор
+  techSupOrg          String
+  techSupExpert       String
+
+  // 4. Авторский надзор (Проектировщик)
+  authorSupOrg        String
+  authorSupLicense    String   // ГСЛ №...
+  authorSupExpert     String
+
+  // Default AVR RK Calculation Settings
+  overheadPercent     Float    @default(8.6)
+  profitPercent       Float    @default(5.0)
+  contingencyPercent  Float    @default(3.0)
+  kPer                Float    @default(1.0)
+  kDiscount           Float    @default(1.0)
+  vatPercent          Float    @default(16.0)
+
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+
+  tenant              Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  buildings           Building[]
+  subcontractors      Subcontractor[]
+  asrPackages         AsrPackage[]
+  avrReports          AvrReport[]
+  supplyRequests      SupplyRequest[]
+
+  @@index([tenantId])
+}
+
+model Subcontractor {
+  id              String        @id @default(cuid())
+  projectId       String
+  name            String
+  bin             String?
+  directorName    String?
+  specialization  String        // e.g. "Общестрой (АС/КЖ)", "ОВ / ВК"
+  phone           String?
+
+  project         Project       @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  subsections     EstimateSubsection[]
+  invoices        AccountingInvoice[]
+
+  @@index([projectId])
+}
+
+// -----------------------------------------------------------------------------
+// 3. Multi-Discipline Hierarchy: Building -> Discipline Mark -> Estimate Tree
+// -----------------------------------------------------------------------------
+model Building {
+  id          String           @id @default(cuid())
+  projectId   String
+  name        String           // e.g. "Здание АБК", "Цех сортировки", "Наружные сети"
+  orderIndex  Int              @default(0)
+
+  project     Project          @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  disciplines DisciplineMark[]
+
+  @@index([projectId])
+}
+
+model DisciplineMark {
+  id              String            @id @default(cuid())
+  buildingId      String
+  code            String            // АР, АС, КЖ, КМ, КМД, ОВ, ВК, ЭОМ, ПС, СС, ТХ, ГП, НВК, etc.
+  title           String            // e.g. "Архитектурно-строительные решения"
+  isCustom        Boolean           @default(false)
+
+  building        Building          @relation(fields: [buildingId], references: [id], onDelete: Cascade)
+  estimateFiles   EstimateFile[]
+  blueprintAlbums BlueprintAlbum[]
+  sections        EstimateSection[]
+  supplyRequests  SupplyRequest[]
+
+  @@unique([buildingId, code])
+  @@index([buildingId])
+}
+
+model EstimateFile {
+  id           String         @id @default(cuid())
+  disciplineId String
+  fileName     String
+  fileUrl      String?
+  uploadedAt   DateTime       @default(now())
+
+  discipline   DisciplineMark @relation(fields: [disciplineId], references: [id], onDelete: Cascade)
+
+  @@index([disciplineId])
+}
+
+model EstimateSection {
+  id           String               @id @default(cuid())
+  disciplineId String
+  title        String               // e.g. "Раздел 2. Монолитный ленточный фундамент"
+  orderIndex   Int                  @default(0)
+
+  discipline   DisciplineMark       @relation(fields: [disciplineId], references: [id], onDelete: Cascade)
+  subsections  EstimateSubsection[]
+
+  @@index([disciplineId])
+}
+
+model EstimateSubsection {
+  id              String              @id @default(cuid())
+  sectionId       String
+  code            String              // e.g. "ФЛ-2000", "ФЛ-1200", "Система П1"
+  title           String
+  subcontractorId String?
+  orderIndex      Int                 @default(0)
+
+  section         EstimateSection     @relation(fields: [sectionId], references: [id], onDelete: Cascade)
+  subcontractor   Subcontractor?      @relation(fields: [subcontractorId], references: [id], onDelete: SetNull)
+  items           EstimateLineItem[]
+  sheetLinks      SubsectionBlueprintLink[]
+  invoices        AccountingInvoice[]
+  certificates    QualityCertificate[]
+  asrPackages     AsrPackage[]
+
+  @@index([sectionId])
+}
+
+// 9-Column SANA RK Standard Estimate Item (Appendix 3-1)
+model EstimateLineItem {
+  id             String             @id @default(cuid())
+  subsectionId   String
+  rowOrder       Int                // 1. Номер по порядку
+  localPosNo     String             // 2. Номер позиции локальной сметы
+  normCode       String             // 3. Шифр позиции норматива / код ресурса
+  kind           EstimateItemKind   // Auto-classified WORK vs MATERIAL
+  name           String             // 4. Наименование работ и затрат
+  unit           String             // 5. Единица измерения
+  planQty        Float              // 6. Количество (план)
+  unitPriceKzt   Float              // 7. Стоимость единицы измерения, ₸
+  planTotalKzt   Float              // 8. Общая стоимость, ₸
+  originCountry  String             @default("Казахстан") // 9. Страна происхождения
+
+  // Real-time execution & accounting actuals
+  factQty        Float              @default(0)
+  factUnitPrice  Float              @default(0)
+  factTotalKzt   Float              @default(0)
+  closedInAsrId  String?            // Marked closed once included in ASR
+
+  subsection     EstimateSubsection @relation(fields: [subsectionId], references: [id], onDelete: Cascade)
+  closedInAsr    AsrPackage?        @relation(fields: [closedInAsrId], references: [id], onDelete: SetNull)
+
+  @@index([subsectionId])
+}
+
+// -----------------------------------------------------------------------------
+// 4. Working Project (РП) PDF Albums & Smart Graphic Sheet Links
+// -----------------------------------------------------------------------------
+model BlueprintAlbum {
+  id           String           @id @default(cuid())
+  disciplineId String
+  albumCode    String           // e.g. "10-24-АС"
+  fileName     String
+  fileUrl      String?
+  totalPages   Int              @default(1)
+  uploadedAt   DateTime         @default(now())
+
+  discipline   DisciplineMark   @relation(fields: [disciplineId], references: [id], onDelete: Cascade)
+  sheets       BlueprintSheet[]
+
+  @@index([disciplineId])
+}
+
+model BlueprintSheet {
+  id           String                  @id @default(cuid())
+  albumId      String
+  sheetNumber  Int                     // e.g. 3, 4
+  title        String                  // e.g. "Размерный план фундамента"
+  sheetType    BlueprintSheetType
+  isGraphic    Boolean                 @default(true) // Filters out text specifications
+  previewSvg   String?
+
+  album        BlueprintAlbum          @relation(fields: [albumId], references: [id], onDelete: Cascade)
+  links        SubsectionBlueprintLink[]
+
+  @@index([albumId])
+}
+
+model SubsectionBlueprintLink {
+  id           String             @id @default(cuid())
+  subsectionId String
+  sheetId      String
+  aiSuggested  Boolean            @default(true)
+
+  subsection   EstimateSubsection @relation(fields: [subsectionId], references: [id], onDelete: Cascade)
+  sheet        BlueprintSheet     @relation(fields: [sheetId], references: [id], onDelete: Cascade)
+
+  @@unique([subsectionId, sheetId])
+}
+
+// -----------------------------------------------------------------------------
+// 5. Accounting Module: Invoices (Fact & Unbudgeted) + Quality Certificates
+// -----------------------------------------------------------------------------
+model AccountingInvoice {
+  id              String             @id @default(cuid())
+  subsectionId    String
+  estimateItemId  String?            // null = unbudgeted / off-estimate purchase!
+  subcontractorId String?
+  invoiceNumber   String
+  invoiceDate     String
+  supplierName    String
+  itemName        String
+  unit            String
+  factQty         Float
+  factUnitPrice   Float
+  factTotalKzt    Float
+  isUnbudgeted    Boolean            @default(false)
+  scanFileName    String?
+  scanFileUrl     String?
+  createdAt       DateTime           @default(now())
+
+  subsection      EstimateSubsection @relation(fields: [subsectionId], references: [id], onDelete: Cascade)
+  subcontractor   Subcontractor?     @relation(fields: [subcontractorId], references: [id], onDelete: SetNull)
+
+  @@index([subsectionId])
+}
+
+model QualityCertificate {
+  id              String             @id @default(cuid())
+  subsectionId    String
+  title           String             // e.g. "Сертификат соответствия СТ РК на арматуру А400/А240"
+  certNumber      String
+  materialName    String
+  manufacturer    String
+  validUntil      String
+  fileName        String
+  fileUrl         String?
+  createdAt       DateTime           @default(now())
+
+  subsection      EstimateSubsection @relation(fields: [subsectionId], references: [id], onDelete: Cascade)
+
+  @@index([subsectionId])
+}
+
+// -----------------------------------------------------------------------------
+// 6. Module 1 & 2: ASR Print Packages & Consolidated Multi-Discipline AVR (Form 2)
+// -----------------------------------------------------------------------------
+model AsrPackage {
+  id               String             @id @default(cuid())
+  projectId        String
+  subsectionId     String
+  actNumber        String
+  actDate          String
+  workStartDate    String
+  workEndDate      String
+  nextWorkAllowed  String
+  status           AsrStatus          @default(ISSUED)
+  createdAt        DateTime           @default(now())
+
+  project          Project            @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  subsection       EstimateSubsection @relation(fields: [subsectionId], references: [id], onDelete: Cascade)
+  closedItems      EstimateLineItem[]
+
+  @@index([projectId])
+  @@index([subsectionId])
+}
+
+model AvrReport {
+  id                 String    @id @default(cuid())
+  projectId          String
+  avrNumber          String
+  periodLabel        String    // e.g. "Март 2026"
+  includedMarkCodes  String[]  // e.g. ["АС", "ОВ", "ВК"]
+  baseDirectTotalKzt Float
+  overheadKzt        Float
+  profitKzt          Float
+  contingencyKzt     Float
+  kPer               Float
+  kDiscount          Float
+  subtotalBeforeVat  Float
+  vatKzt             Float     // 16%
+  grandTotalKzt      Float
+  status             AvrStatus @default(DRAFT)
+  createdAt          DateTime  @default(now())
+
+  project            Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@index([projectId])
+}
+
+// -----------------------------------------------------------------------------
+// 7. Block 2: Role-Based Supply Chain & Material Acceptance (5 Strict Steps)
+// -----------------------------------------------------------------------------
+model SupplyRequest {
+  id                    String         @id @default(cuid())
+  projectId             String
+  disciplineId          String
+  subsectionLabel       String         // e.g. "ФЛ-2000"
+  materialName          String
+  unit                  String
+
+  // Step 1: Заявка (Подрядчик)
+  requestedChecked      Boolean        @default(true)
+  requestedQty          Float
+  requestedBy           String
+  requestedAt           DateTime       @default(now())
+
+  // Step 2: Закуп / Отправка (Снабженец)
+  shippedChecked        Boolean        @default(false)
+  shippedQty            Float?
+  shippedBy             String?
+  shippedAt             DateTime?
+
+  // Step 3: Оплата (Бухгалтерия)
+  paidChecked           Boolean        @default(false)
+  paidQty               Float?
+  paidAmountKzt         Float?
+  paidBy                String?
+  paidAt                DateTime?
+
+  // Step 4: Приемка на объекте (Прораб)
+  siteAcceptedChecked   Boolean        @default(false)
+  siteAcceptedQty       Float?
+  siteAcceptedBy        String?
+  siteAcceptedAt        DateTime?
+
+  // Step 5: Приемка в работу (Подрядчик)
+  workAcceptedChecked   Boolean        @default(false)
+  workAcceptedQty       Float?
+  workAcceptedBy        String?
+  workAcceptedAt        DateTime?
+
+  project               Project        @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  discipline            DisciplineMark @relation(fields: [disciplineId], references: [id], onDelete: Cascade)
+
+  @@index([projectId])
+  @@index([disciplineId])
+}

@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" rx="108" fill="#0f172a"/>
+  <path d="M128 320h256v42H128z" fill="#38bdf8"/>
+  <path d="M156 296c0-66 44-120 100-120s100 54 100 120H156z" fill="#ffffff"/>
+  <rect x="234" y="136" width="44" height="84" rx="12" fill="#38bdf8"/>
+  <text x="256" y="432" font-family="Arial, sans-serif" font-size="68" font-weight="700" fill="#ffffff" text-anchor="middle">ПТО</text>
+</svg>

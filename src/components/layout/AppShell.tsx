@@ -74,7 +74,20 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       ? "Cost Audit"
       : "Аудит смет";
 
+  const ptoLabel =
+    language === "kz"
+      ? "ӨТБ SANA"
+      : language === "en"
+      ? "PTO SANA"
+      : "ПТО SANA";
+
   const navItems: NavItem[] = [
+    {
+      href: "/pto",
+      label: ptoLabel,
+      icon: Building2,
+      matchPrefix: "/pto",
+    },
     {
       href: "/",
       label: t.shell.navFileManager,

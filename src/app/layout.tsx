@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { Inter } from "next/font/google";
 import "./globals.css";
 import { AppShell } from "@/components/layout/AppShell";
@@ -11,10 +11,21 @@ const inter = Inter({
   display: "swap",
 });
 
+export const viewport: Viewport = {
+  themeColor: "#0f172a",
+  width: "device-width",
+  initialScale: 1,
+};
+
 export const metadata: Metadata = {
-  title: "aBRIGADA — ЭДО в строительстве РК с AI-ассистентом ПТО",
+  title: "aBRIGADA — ПТО РК, SANA, АСР/АВР и контроль переплат (PWA)",
   description:
-    "Веб-платформа электронного документооборота для строительства в Республике Казахстан с AI-генерацией исполнительной документации (АОСР, АВР, АППОК, ГРО) по нормам СН РК, СП РК, СТ РК и ГОСТ.",
+    "Mobile-First PWA платформа для автоматизации строительного ПТО РК: сметы SANA, альбомы РП, АСР в 1 клик, сводный АВР (Форма 2 / Приложение 3-1), контроль переплат и снабжение.",
+  manifest: "/manifest.json",
+  icons: {
+    icon: "/icon-pto.svg",
+    apple: "/icon-pto.svg",
+  },
 };
 
 export default function RootLayout({
