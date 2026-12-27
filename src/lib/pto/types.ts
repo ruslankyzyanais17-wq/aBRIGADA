@@ -153,7 +153,11 @@ export interface PtoBlueprintSheet {
   title: string;
   kind: BlueprintSheetKind;
   isGraphic: boolean;
-  /** Key for rich vector CAD preview or uploaded image data URL */
+  /** True when the sheet image was extracted directly from a real uploaded PDF/image file */
+  hasUploadedImage?: boolean;
+  /** Original uploaded file name */
+  sourceFileName?: string;
+  /** Optional legacy preset identifier for demo metadata only (no fake drawings rendered) */
   previewPreset?: "foundation_plan" | "foundation_section" | "hvac_axonometric" | "plumbing_plan" | "generic";
 }
 

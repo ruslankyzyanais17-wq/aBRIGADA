@@ -1,7 +1,15 @@
 "use client";
 
-import React, { useRef, useState } from "react";
-import { Download, FileCheck2, Loader2, Printer, X } from "lucide-react";
+import React, { useEffect, useRef, useState } from "react";
+import {
+  Download,
+  FileCheck2,
+  FileText,
+  Image as ImageIcon,
+  Loader2,
+  Printer,
+  X,
+} from "lucide-react";
 import {
   PtoAsrPackage,
   PtoBlueprintSheet,
@@ -11,12 +19,19 @@ import {
   SanaLineItem,
 } from "@/lib/pto/types";
 import { exportA4ElementToPdf } from "@/lib/pdfExport";
+import {
+  getCachedSheetImageSync,
+  loadSheetImage,
+  subscribeSheetImages,
+} from "@/lib/pto/pdfMediaStore";
 
+/**
+ * Displays the REAL page extracted from the user's uploaded PDF / drawing image.
+ * Never fabricates or hand-draws fake schematics/sections.
+ */
 export function BlueprintVectorPreview({
   sheet,
   albumCode,
-  designerOrg,
-  designerLicense,
   compact = false,
 }: {
   sheet: PtoBlueprintSheet;
@@ -25,197 +40,104 @@ export function BlueprintVectorPreview({
   designerLicense?: string;
   compact?: boolean;
 }) {
-  const preset = sheet.previewPreset || "generic";
-  const heightClass = compact ? "h-28" : "h-[165mm]";
+  const [imageUrl, setImageUrl] = useState<string | null>(() =>
+    getCachedSheetImageSync(sheet.id)
+  );
+  const [loading, setLoading] = useState<boolean>(
+    Boolean(sheet.hasUploadedImage && !getCachedSheetImageSync(sheet.id))
+  );
 
+  useEffect(() => {
+    let active = true;
+    const syncNow = () => {
+      const cached = getCachedSheetImageSync(sheet.id);
+      if (active) {
+        setImageUrl(cached);
+        if (cached) setLoading(false);
+      }
+    };
+
+    syncNow();
+    const unsub = subscribeSheetImages(syncNow);
+
+    if (sheet.hasUploadedImage && !getCachedSheetImageSync(sheet.id)) {
+      setLoading(true);
+      void loadSheetImage(sheet.id).then((loaded) => {
+        if (!active) return;
+        setImageUrl(loaded);
+        setLoading(false);
+      });
+    }
+
+    return () => {
+      active = false;
+      unsub();
+    };
+  }, [sheet.hasUploadedImage, sheet.id]);
+
+  const heightClass = compact ? "h-36" : "min-h-[170mm] max-h-[195mm]";
+
+  if (loading) {
+    return (
+      <div
+        className={`w-full ${heightClass} border border-graphite-200 bg-slate-50 rounded-lg flex flex-col items-center justify-center gap-2 text-xs text-graphite-500`}
+      >
+        <Loader2 className="w-5 h-5 animate-spin text-navy-700" />
+        <span>Загружаю оригинальный лист {sheet.sheetNumber} из PDF...</span>
+      </div>
+    );
+  }
+
+  if (imageUrl) {
+    return (
+      <div
+        className={`w-full ${heightClass} border border-slate-300 bg-white relative flex items-center justify-center overflow-hidden rounded`}
+      >
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img
+          src={imageUrl}
+          alt={`Лист ${sheet.sheetNumber} — ${sheet.title}`}
+          className="w-full h-full object-contain bg-white"
+        />
+        {compact && (
+          <span className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded bg-emerald-700/90 text-white text-[9.5px] font-bold shadow-sm">
+            Оригинал PDF • Стр. {sheet.sheetNumber}
+          </span>
+        )}
+      </div>
+    );
+  }
+
+  // Honest, clean notice when no physical PDF has been uploaded yet (no fake drawings!)
   return (
     <div
-      className={`w-full ${heightClass} border border-slate-800 bg-white relative flex flex-col justify-between overflow-hidden`}
+      className={`w-full ${
+        compact ? "h-36 p-3" : "min-h-[140mm] p-8"
+      } border border-dashed border-slate-300 bg-slate-50/80 rounded-lg flex flex-col items-center justify-center text-center gap-2`}
     >
-      <svg
-        viewBox="0 0 600 380"
-        className="w-full h-full"
-        xmlns="http://www.w3.org/2000/svg"
+      <div className="w-10 h-10 rounded-xl bg-white border border-slate-200 flex items-center justify-center text-slate-500 shadow-sm">
+        {compact ? (
+          <ImageIcon className="w-5 h-5" />
+        ) : (
+          <FileText className="w-5 h-5" />
+        )}
+      </div>
+      <div
+        className={`font-bold text-slate-800 ${
+          compact ? "text-[11px]" : "text-sm"
+        }`}
       >
-        <defs>
-          <pattern
-            id={`grid-${sheet.id}`}
-            width="20"
-            height="20"
-            patternUnits="userSpaceOnUse"
-          >
-            <path
-              d="M 20 0 L 0 0 0 20"
-              fill="none"
-              stroke="#e2e8f0"
-              strokeWidth="0.6"
-            />
-          </pattern>
-        </defs>
-        <rect width="600" height="380" fill={`url(#grid-${sheet.id})`} />
-        <rect
-          x="10"
-          y="10"
-          width="580"
-          height="360"
-          fill="none"
-          stroke="#0f172a"
-          strokeWidth="1.6"
-        />
-
-        {preset === "foundation_plan" && (
-          <g stroke="#0f172a" fill="none">
-            {/* Axes */}
-            <line x1="80" y1="45" x2="80" y2="305" strokeDasharray="6 3" stroke="#64748b" />
-            <line x1="280" y1="45" x2="280" y2="305" strokeDasharray="6 3" stroke="#64748b" />
-            <line x1="480" y1="45" x2="480" y2="305" strokeDasharray="6 3" stroke="#64748b" />
-            <line x1="50" y1="90" x2="530" y2="90" strokeDasharray="6 3" stroke="#64748b" />
-            <line x1="50" y1="260" x2="530" y2="260" strokeDasharray="6 3" stroke="#64748b" />
-            {/* Axis Circles */}
-            {[
-              [80, 34, "1"],
-              [280, 34, "3"],
-              [480, 34, "6"],
-              [36, 90, "А"],
-              [36, 260, "Д"],
-            ].map(([cx, cy, lbl], i) => (
-              <g key={i}>
-                <circle cx={Number(cx)} cy={Number(cy)} r="10" fill="#fff" stroke="#0f172a" />
-                <text
-                  x={Number(cx)}
-                  y={Number(cy) + 3.5}
-                  textAnchor="middle"
-                  fontSize="10"
-                  fontWeight="bold"
-                  fill="#0f172a"
-                  stroke="none"
-                >
-                  {lbl}
-                </text>
-              </g>
-            ))}
-            {/* Outer strip foundation FL-2000 */}
-            <rect x="64" y="74" width="432" height="202" strokeWidth="2.4" fill="#cbd5e1" fillOpacity="0.4" />
-            <rect x="96" y="106" width="368" height="138" strokeWidth="1.8" fill="#ffffff" />
-            {/* Inner FL-1200 */}
-            <rect x="268" y="106" width="24" height="138" strokeWidth="1.6" fill="#e2e8f0" />
-            <text x="180" y="94" fontSize="11" fontWeight="bold" fill="#0f172a" stroke="none">
-              ФЛ-2000 (b=2000 мм, В25 W6 F150)
-            </text>
-            <text x="298" y="176" fontSize="10" fontWeight="bold" fill="#334155" stroke="none">
-              ФЛ-1200
-            </text>
-            {/* Dimension line */}
-            <line x1="80" y1="316" x2="480" y2="316" stroke="#0369a1" strokeWidth="1.2" />
-            <text x="280" y="311" textAnchor="middle" fontSize="10" fill="#0369a1" stroke="none">
-              18 000 мм (исполнительная привязка осей ±3 мм)
-            </text>
-          </g>
-        )}
-
-        {preset === "foundation_section" && (
-          <g stroke="#0f172a" fill="none">
-            {/* Crushed stone bedding */}
-            <rect x="130" y="255" width="340" height="26" fill="#e2e8f0" strokeWidth="1.5" />
-            <text x="300" y="272" textAnchor="middle" fontSize="10" fill="#0f172a" stroke="none">
-              Щебёночная подготовка фр. 20–40 мм, h=100 мм (13,176 м³)
-            </text>
-            {/* Concrete footing FL-2000 */}
-            <polygon
-              points="150,255 450,255 450,190 365,190 365,105 235,105 235,190 150,190"
-              fill="#f1f5f9"
-              strokeWidth="2.2"
-            />
-            {/* Rebar A400 & A240 */}
-            <line x1="168" y1="238" x2="432" y2="238" stroke="#dc2626" strokeWidth="2.6" />
-            <line x1="168" y1="205" x2="432" y2="205" stroke="#dc2626" strokeWidth="1.8" />
-            <line x1="255" y1="118" x2="255" y2="238" stroke="#dc2626" strokeWidth="2.2" />
-            <line x1="345" y1="118" x2="345" y2="238" stroke="#dc2626" strokeWidth="2.2" />
-            {/* Waterproofing coat */}
-            <line x1="231" y1="105" x2="231" y2="190" stroke="#0284c7" strokeWidth="3.5" />
-            <line x1="369" y1="105" x2="369" y2="190" stroke="#0284c7" strokeWidth="3.5" />
-            <text x="300" y="72" textAnchor="middle" fontSize="12" fontWeight="bold" fill="#0f172a" stroke="none">
-              СЕЧЕНИЕ 1-1 (ФЛ-2000) — Бетон В25 (51,25 м³)
-            </text>
-            <text x="462" y="238" fontSize="9.5" fill="#dc2626" stroke="none">
-              А400 Ø16 / А240 Ø10
-            </text>
-            <text x="40" y="152" fontSize="9.5" fill="#0284c7" stroke="none">
-              Гидроизоляция 2 слоя
-            </text>
-          </g>
-        )}
-
-        {preset === "hvac_axonometric" && (
-          <g stroke="#0f172a" fill="none">
-            {/* Air Handling Unit P1 */}
-            <rect x="65" y="205" width="120" height="65" fill="#dbeafe" stroke="#1d4ed8" strokeWidth="2" />
-            <text x="125" y="235" textAnchor="middle" fontSize="11" fontWeight="bold" fill="#1e3a8a" stroke="none">
-              Установка П1
-            </text>
-            <text x="125" y="252" textAnchor="middle" fontSize="9" fill="#1e3a8a" stroke="none">
-              L = 4800 м³/ч
-            </text>
-            {/* Isometric supply duct */}
-            <polyline
-              points="185,230 270,175 495,175"
-              stroke="#0284c7"
-              strokeWidth="4"
-            />
-            <line x1="330" y1="175" x2="330" y2="115" stroke="#0284c7" strokeWidth="2.8" />
-            <line x1="430" y1="175" x2="430" y2="115" stroke="#0284c7" strokeWidth="2.8" />
-            <line x1="495" y1="175" x2="540" y2="145" stroke="#0284c7" strokeWidth="2.8" />
-            {/* Heating return red line */}
-            <polyline
-              points="90,300 490,300 530,270"
-              stroke="#dc2626"
-              strokeWidth="2.4"
-              strokeDasharray="6 3"
-            />
-            <text x="360" y="162" textAnchor="middle" fontSize="10.5" fontWeight="bold" fill="#0369a1" stroke="none">
-              Воздуховод 500×300 (δ=0,7 мм) — 146,5 м²
-            </text>
-            <text x="310" y="320" textAnchor="middle" fontSize="10" fill="#b91c1c" stroke="none">
-              Контур отопления ОТ-1 (34 радиатора, PPR Ø20–40)
-            </text>
-          </g>
-        )}
-
-        {(preset === "plumbing_plan" || preset === "generic") && (
-          <g stroke="#0f172a" fill="none">
-            <rect x="70" y="65" width="460" height="220" strokeWidth="1.8" fill="#f8fafc" />
-            <line x1="110" y1="130" x2="490" y2="130" stroke="#0284c7" strokeWidth="3" />
-            <line x1="110" y1="210" x2="490" y2="210" stroke="#64748b" strokeWidth="3.2" strokeDasharray="8 4" />
-            <circle cx="220" cy="130" r="8" fill="#0284c7" stroke="none" />
-            <circle cx="380" cy="130" r="8" fill="#0284c7" stroke="none" />
-            <text x="300" y="114" textAnchor="middle" fontSize="11" fontWeight="bold" fill="#0369a1" stroke="none">
-              {sheet.title.slice(0, 56)}
-            </text>
-            <text x="300" y="236" textAnchor="middle" fontSize="10" fill="#475569" stroke="none">
-              Графический лист РП • {albumCode || "Комплект РП"} • Лист {sheet.sheetNumber}
-            </text>
-          </g>
-        )}
-
-        {/* GOST Stamp bottom-right */}
-        <g>
-          <rect x="365" y="324" width="225" height="46" fill="#ffffff" stroke="#0f172a" strokeWidth="1.2" />
-          <line x1="365" y1="346" x2="590" y2="346" stroke="#0f172a" strokeWidth="0.9" />
-          <line x1="535" y1="324" x2="535" y2="370" stroke="#0f172a" strokeWidth="0.9" />
-          <text x="372" y="339" fontSize="8.5" fontWeight="bold" fill="#0f172a">
-            {albumCode || "10-24-РП"} • {designerOrg || 'ТОО "ПроектСтрой-SNN"'}
-          </text>
-          <text x="372" y="361" fontSize="8" fill="#334155">
-            {designerLicense || "ГСЛ №16016604"} • Исполнительная схема
-          </text>
-          <text x="562" y="340" textAnchor="middle" fontSize="8" fill="#64748b">
-            Лист
-          </text>
-          <text x="562" y="361" textAnchor="middle" fontSize="12" fontWeight="bold" fill="#0f172a">
-            {sheet.sheetNumber}
-          </text>
-        </g>
-      </svg>
+        Лист {sheet.sheetNumber}: {sheet.title}
+      </div>
+      <div
+        className={`text-slate-500 max-w-md leading-relaxed ${
+          compact ? "text-[10px]" : "text-xs"
+        }`}
+      >
+        {compact
+          ? "Демо-ссылка. Загрузите PDF-альбом РП — сюда подставится реальная страница из вашего документа."
+          : `Это ссылка из демо-примера (${albumCode || "РП"}). Система не рисует выдуманные схемы: загрузите ваш реальный PDF-альбом РП или скан чертежа (PNG/JPG) в разделе сметы — и на эту страницу А4 автоматически вставится оригинальный лист прямо из документа.`}
+      </div>
     </div>
   );
 }
@@ -407,19 +329,35 @@ export function AsrPrintPackageModal({
                     </tr>
                   </thead>
                   <tbody>
-                    {(workItems.length > 0 ? workItems : items).map((it) => (
-                      <tr key={it.id}>
+                    {(workItems.length > 0 ? workItems : items).length > 0 ? (
+                      (workItems.length > 0 ? workItems : items).map((it) => (
+                        <tr key={it.id}>
+                          <td className="border border-black/60 px-1.5 py-1 font-mono text-[8.5pt]">
+                            {it.normCode || it.localPosNo}
+                          </td>
+                          <td className="border border-black/60 px-1.5 py-1">
+                            {it.name}
+                          </td>
+                          <td className="border border-black/60 px-1.5 py-1 text-right whitespace-nowrap font-semibold">
+                            {it.planQty} {it.unit}
+                          </td>
+                        </tr>
+                      ))
+                    ) : (
+                      <tr>
                         <td className="border border-black/60 px-1.5 py-1 font-mono text-[8.5pt]">
-                          {it.normCode || it.localPosNo}
+                          {asr.disciplineCode}
                         </td>
                         <td className="border border-black/60 px-1.5 py-1">
-                          {it.name}
+                          Выполнение работ по подразделу {asr.subsectionCode} (
+                          {asr.subsectionTitle}) в соответствии с приложенными
+                          листами РП
                         </td>
                         <td className="border border-black/60 px-1.5 py-1 text-right whitespace-nowrap font-semibold">
-                          {it.planQty} {it.unit}
+                          1 компл.
                         </td>
                       </tr>
-                    ))}
+                    )}
                   </tbody>
                 </table>
               </div>

@@ -48,12 +48,14 @@ import {
 } from "@/lib/pto/companyStore";
 import {
   calculateAvrRk,
+  classifySanaKind,
   computePtoFinancialAnalytics,
   exportConsolidatedAvrToExcel,
   findDisciplineAndSubsection,
   parseBlueprintPdfAlbum,
   parseSanaEstimateFile,
 } from "@/lib/pto/sanaEngine";
+import { preloadSheetImages } from "@/lib/pto/pdfMediaStore";
 import { exportA4ElementToPdf } from "@/lib/pdfExport";
 import {
   AsrPrintPackageModal,
@@ -135,6 +137,17 @@ export function PtoSanaWorkspace() {
   const rpUploadRef = useRef<HTMLInputElement>(null);
   const [uploadTargetDiscId, setUploadTargetDiscId] = useState<string>("");
   const [uploadingBanner, setUploadingBanner] = useState<string | null>(null);
+  const [showAllPdfPagesByDisc, setShowAllPdfPagesByDisc] = useState<
+    Record<string, boolean>
+  >({});
+
+  // Quick manual line-item adder (inline per subsection)
+  const [addingItemSubId, setAddingItemSubId] = useState<string | null>(null);
+  const [manualItemCode, setManualItemCode] = useState("");
+  const [manualItemName, setManualItemName] = useState("");
+  const [manualItemUnit, setManualItemUnit] = useState("м3");
+  const [manualItemQty, setManualItemQty] = useState("1");
+  const [manualItemPrice, setManualItemPrice] = useState("0");
 
   // Add Building / Subcontractor inline inputs
   const [newBuildingName, setNewBuildingName] = useState("");
@@ -167,6 +180,16 @@ export function PtoSanaWorkspace() {
     if (!hydrated) return;
     saveSaasCompany(company);
   }, [hydrated, company]);
+
+  // Preload real uploaded PDF page images from IndexedDB for current project
+  useEffect(() => {
+    const uploadedIds = state.sheets
+      .filter((s) => s.hasUploadedImage)
+      .map((s) => s.id);
+    if (uploadedIds.length > 0) {
+      void preloadSheetImages(uploadedIds);
+    }
+  }, [state.sheets]);
 
   // Company-level handlers
   const handleSelectProject = (projectId: string) => {
@@ -343,85 +366,204 @@ export function PtoSanaWorkspace() {
     setAddingDiscipline(false);
   };
 
-  // Upload SANA 9-column Excel/CSV/PDF estimate into a discipline
+  // Upload SANA 9-column Excel/CSV/Real PDF estimate into a discipline
   const handleUploadSanaFile = async (file: File, discId: string) => {
     const disc = state.disciplines.find((d) => d.id === discId);
     if (!disc) return;
-    setUploadingBanner(`Читаю смету SANA (${file.name})...`);
+    setUploadingBanner(`Читаю и разбираю смету «${file.name}»...`);
     try {
-      const { sections, itemCount } = await parseSanaEstimateFile(
-        file,
-        disc.code
+      const { sections, itemCount, usedFallbackRow } =
+        await parseSanaEstimateFile(file, disc.code);
+
+      // Auto-link any real graphic sheets already uploaded for this discipline
+      const existingGraphicIds = state.sheets
+        .filter((s) => s.disciplineId === discId && s.isGraphic)
+        .map((s) => s.id);
+
+      const enrichedSections = sections.map((sec) => ({
+        ...sec,
+        subsections: sec.subsections.map((sub) => ({
+          ...sub,
+          linkedSheetIds:
+            sub.linkedSheetIds.length > 0
+              ? sub.linkedSheetIds
+              : existingGraphicIds,
+        })),
+      }));
+
+      const newSubIds = enrichedSections.flatMap((sec) =>
+        sec.subsections.map((sub) => sub.id)
       );
-      if (itemCount === 0) {
-        setUploadingBanner(
-          `Файл ${file.name} прочитан, но табличных позиций SANA не найдено.`
-        );
-        return;
-      }
+
       setState((prev) => ({
         ...prev,
-        disciplines: prev.disciplines.map((d) =>
-          d.id === discId
-            ? {
-                ...d,
-                estimateFiles: [...d.estimateFiles, file.name],
-                sections: [...d.sections, ...sections],
-              }
-            : d
-        ),
+        disciplines: prev.disciplines.map((d) => {
+          if (d.id !== discId) return d;
+          // Remove empty starter placeholder sections once real estimate data is uploaded
+          const nonEmptyExisting = d.sections.filter((sec) =>
+            sec.subsections.some((sub) => sub.items.length > 0)
+          );
+          return {
+            ...d,
+            estimateFiles: [...d.estimateFiles, file.name],
+            sections: [...nonEmptyExisting, ...enrichedSections],
+          };
+        }),
       }));
+
+      // Automatically include newly loaded subsections in Consolidated AVR selection
+      if (newSubIds.length > 0) {
+        setSelectedAvrSubIds((prev) =>
+          Array.from(new Set([...prev, ...newSubIds]))
+        );
+      }
+
       setUploadingBanner(
-        `Загружена смета SANA «${file.name}» в раздел ${disc.code}: ${itemCount} позиций.`
+        usedFallbackRow
+          ? `Файл «${file.name}» загружен в раздел ${disc.code} (скан или нестандартная таблица). Создана редактируемая строка — можно сразу добавлять позиции и формировать АСР / АВР!`
+          : `✓ Смета «${file.name}» загружена в раздел ${disc.code}: распознано ${itemCount} поз. Кнопки «Сформировать АСР» и «Сводный АВР» готовы к работе!`
+      );
+    } catch (err) {
+      setUploadingBanner(
+        `Ошибка чтения «${file.name}»: ${
+          err instanceof Error ? err.message : "проверьте формат файла"
+        }`
       );
     } finally {
-      window.setTimeout(() => setUploadingBanner(null), 4500);
+      window.setTimeout(() => setUploadingBanner(null), 6500);
     }
   };
 
-  // Upload Working Project PDF Album into a discipline (smart graphic indexing)
+  // Upload Working Project REAL PDF Album or Drawing Image into a discipline
   const handleUploadBlueprintAlbum = async (file: File, discId: string) => {
     const disc = state.disciplines.find((d) => d.id === discId);
     if (!disc) return;
     setUploadingBanner(
-      `Индексирую Ведомость чертежей альбома РП (${file.name})...`
+      `Открываю «${file.name}» и извлекаю оригинальные листы чертежей...`
     );
     try {
       const { album, sheets } = await parseBlueprintPdfAlbum(
         file,
         disc.id,
-        disc.code
+        disc.code,
+        (msg) => setUploadingBanner(msg)
       );
       const graphicIds = sheets.filter((s) => s.isGraphic).map((s) => s.id);
-      setState((prev) => ({
-        ...prev,
-        albums: [...prev.albums, album],
-        sheets: [...prev.sheets, ...sheets],
-        // Auto-suggest graphic sheets to subsections within THIS exact discipline mark
-        disciplines: prev.disciplines.map((d) =>
-          d.id === discId
-            ? {
-                ...d,
-                sections: d.sections.map((sec) => ({
-                  ...sec,
-                  subsections: sec.subsections.map((sub) => ({
-                    ...sub,
-                    linkedSheetIds:
-                      sub.linkedSheetIds.length > 0
-                        ? sub.linkedSheetIds
-                        : graphicIds,
+      const allNewSheetIds = sheets.map((s) => s.id);
+      const attachIds =
+        graphicIds.length > 0 ? graphicIds : allNewSheetIds.slice(0, 3);
+
+      setState((prev) => {
+        // Replace old demo-only sheets (without real uploaded images) in this discipline
+        const existingRealSheets = prev.sheets.filter(
+          (s) => s.disciplineId !== discId || Boolean(s.hasUploadedImage)
+        );
+        const removedDemoIds = new Set(
+          prev.sheets
+            .filter((s) => s.disciplineId === discId && !s.hasUploadedImage)
+            .map((s) => s.id)
+        );
+
+        return {
+          ...prev,
+          albums: [...prev.albums, album],
+          sheets: [...existingRealSheets, ...sheets],
+          // Link real extracted PDF pages to subsections in THIS discipline
+          disciplines: prev.disciplines.map((d) =>
+            d.id === discId
+              ? {
+                  ...d,
+                  sections: d.sections.map((sec) => ({
+                    ...sec,
+                    subsections: sec.subsections.map((sub) => {
+                      const keptRealLinks = sub.linkedSheetIds.filter(
+                        (id) => !removedDemoIds.has(id)
+                      );
+                      return {
+                        ...sub,
+                        linkedSheetIds:
+                          keptRealLinks.length > 0
+                            ? Array.from(new Set([...keptRealLinks, ...attachIds]))
+                            : attachIds,
+                      };
+                    }),
                   })),
-                })),
-              }
-            : d
-        ),
-      }));
+                }
+              : d
+          ),
+        };
+      });
+
       setUploadingBanner(
-        `Альбом РП «${file.name}» (${disc.code}): распознано ${graphicIds.length} графических листов, текстовые спецификации отфильтрованы.`
+        `✓ Альбом РП «${file.name}» (${disc.code}): извлечено ${sheets.length} оригинальных стр. из PDF (графических: ${graphicIds.length}). Вы можете выбрать любые страницы прямо под заголовком раздела.`
+      );
+    } catch (err) {
+      setUploadingBanner(
+        `Не удалось открыть «${file.name}»: ${
+          err instanceof Error ? err.message : "проверьте файл PDF/изображение"
+        }`
       );
     } finally {
-      window.setTimeout(() => setUploadingBanner(null), 4500);
+      window.setTimeout(() => setUploadingBanner(null), 6500);
     }
+  };
+
+  // Add a manual work/material line item to any subsection (super user-friendly fallback)
+  const handleAddManualItem = (discId: string, subsectionId: string) => {
+    const cleanName = manualItemName.trim();
+    if (!cleanName) return;
+    const qty = Number(manualItemQty) > 0 ? Number(manualItemQty) : 1;
+    const price = Number(manualItemPrice) >= 0 ? Number(manualItemPrice) : 0;
+    const code = manualItemCode.trim();
+
+    setState((prev) => ({
+      ...prev,
+      disciplines: prev.disciplines.map((d) =>
+        d.id !== discId
+          ? d
+          : {
+              ...d,
+              sections: d.sections.map((sec) => ({
+                ...sec,
+                subsections: sec.subsections.map((sub) => {
+                  if (sub.id !== subsectionId) return sub;
+                  const nextSeq = sub.items.length + 1;
+                  return {
+                    ...sub,
+                    items: [
+                      ...sub.items,
+                      {
+                        id: `manual-${Date.now()}`,
+                        rowOrder: nextSeq,
+                        localPosNo: String(nextSeq),
+                        normCode: code || `${d.code}-${nextSeq}`,
+                        kind: classifySanaKind(code, cleanName),
+                        name: cleanName,
+                        unit: manualItemUnit.trim() || "шт",
+                        planQty: qty,
+                        unitPriceKzt: Math.round(price),
+                        planTotalKzt: Math.round(qty * price),
+                        originCountry: "Казахстан",
+                        factQty: qty,
+                        factUnitPriceKzt: Math.round(price),
+                        closedInAsrId: null,
+                      },
+                    ],
+                  };
+                }),
+              })),
+            }
+      ),
+    }));
+
+    setSelectedAvrSubIds((prev) =>
+      prev.includes(subsectionId) ? prev : [...prev, subsectionId]
+    );
+    setManualItemCode("");
+    setManualItemName("");
+    setManualItemQty("1");
+    setManualItemPrice("0");
+    setAddingItemSubId(null);
   };
 
   // Toggle graphic sheet link on a subsection
@@ -525,7 +667,21 @@ export function PtoSanaWorkspace() {
         ? checkedIds
         : subsection.items.map((it) => it.id);
 
-    if (targetItemIds.length === 0) return;
+    const discSheetIds = state.sheets
+      .filter((s) => s.disciplineId === discipline.id && s.isGraphic)
+      .map((s) => s.id);
+    const attachedSheetIds =
+      subsection.linkedSheetIds.length > 0
+        ? subsection.linkedSheetIds
+        : discSheetIds;
+
+    if (
+      targetItemIds.length === 0 &&
+      attachedSheetIds.length === 0 &&
+      discipline.estimateFiles.length === 0
+    ) {
+      return;
+    }
 
     const subCertIds = state.certificates
       .filter((c) => c.subsectionId === subsection.id)
@@ -547,7 +703,7 @@ export function PtoSanaWorkspace() {
       subsectionTitle: subsection.title,
       subcontractorId: subsection.subcontractorId,
       itemIds: targetItemIds,
-      linkedSheetIds: subsection.linkedSheetIds,
+      linkedSheetIds: attachedSheetIds,
       certificateIds: subCertIds,
       nextWorkAllowed: `Выполнение последующих строительно-монтажных работ по разделу ${discipline.code}`,
       createdAt: new Date().toISOString(),
@@ -818,7 +974,7 @@ export function PtoSanaWorkspace() {
       <input
         ref={rpUploadRef}
         type="file"
-        accept=".pdf"
+        accept=".pdf,.png,.jpg,.jpeg,.webp"
         className="hidden"
         onChange={(e) => {
           const f = e.target.files?.[0];
@@ -1685,6 +1841,10 @@ export function PtoSanaWorkspace() {
             );
             const graphicSheets = discSheets.filter((s) => s.isGraphic);
             const filteredOutCount = discSheets.length - graphicSheets.length;
+            const showAllPages = Boolean(showAllPdfPagesByDisc[disc.id]);
+            const displayedSheets = showAllPages ? discSheets : graphicSheets;
+            const hasUploadedAnyFile =
+              disc.estimateFiles.length > 0 || discAlbums.length > 0;
 
             return (
               <div
@@ -1701,11 +1861,32 @@ export function PtoSanaWorkspace() {
                       <div className="text-sm font-bold text-navy-950 truncate">
                         {disc.title}
                       </div>
-                      <div className="text-[11px] text-graphite-500">
-                        {buildingName} • Смет: {disc.estimateFiles.length} •
-                        Альбомов РП: {discAlbums.length} (графических листов:{" "}
-                        {graphicSheets.length}, отфильтровано спецификаций:{" "}
-                        {filteredOutCount})
+                      <div className="text-[11px] text-graphite-500 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                        <span>{buildingName}</span>
+                        <span>•</span>
+                        <span
+                          className={
+                            disc.estimateFiles.length > 0
+                              ? "text-emerald-700 font-semibold"
+                              : ""
+                          }
+                        >
+                          {disc.estimateFiles.length > 0
+                            ? `✓ Смет: ${disc.estimateFiles.length}`
+                            : "Смет: 0"}
+                        </span>
+                        <span>•</span>
+                        <span
+                          className={
+                            discAlbums.length > 0
+                              ? "text-sky-800 font-semibold"
+                              : ""
+                          }
+                        >
+                          {discAlbums.length > 0
+                            ? `✓ Альбомов РП: ${discAlbums.length} (${discSheets.length} стр.)`
+                            : "Альбомов РП: 0"}
+                        </span>
                       </div>
                     </div>
                   </div>
@@ -1717,10 +1898,10 @@ export function PtoSanaWorkspace() {
                         setUploadTargetDiscId(disc.id);
                         sanaUploadRef.current?.click();
                       }}
-                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold"
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold shadow-sm"
                     >
                       <Upload className="w-3.5 h-3.5" />
-                      <span>Смета SANA (Excel/PDF)</span>
+                      <span>Загрузить смету (Excel/PDF)</span>
                     </button>
                     <button
                       type="button"
@@ -1731,20 +1912,65 @@ export function PtoSanaWorkspace() {
                       className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-navy-300 bg-white hover:bg-navy-50 text-navy-900 text-[11px] font-semibold"
                     >
                       <FileText className="w-3.5 h-3.5 text-navy-700" />
-                      <span>Альбом РП (PDF)</span>
+                      <span>Загрузить альбом РП (PDF / фото)</span>
                     </button>
                   </div>
                 </div>
 
-                {/* Graphic Blueprints Strip for THIS Discipline ONLY */}
-                {graphicSheets.length > 0 && (
+                {/* Uploaded Files Status Pills */}
+                {hasUploadedAnyFile && (
+                  <div className="px-4 py-2 bg-emerald-50/50 border-b border-emerald-100 flex flex-wrap items-center gap-1.5 text-[11px]">
+                    {disc.estimateFiles.map((fname, idx) => (
+                      <span
+                        key={`est-${idx}`}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white border border-emerald-200 text-emerald-900 font-medium"
+                      >
+                        <CheckCircle2 className="w-3 h-3 text-emerald-600" />
+                        Смета: {fname}
+                      </span>
+                    ))}
+                    {discAlbums.map((alb) => (
+                      <span
+                        key={alb.id}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white border border-sky-200 text-sky-900 font-medium"
+                      >
+                        <FileText className="w-3 h-3 text-sky-700" />
+                        РП: {alb.fileName} ({alb.totalPages} стр.)
+                      </span>
+                    ))}
+                  </div>
+                )}
+
+                {/* Real Extracted Blueprint Sheets Strip for THIS Discipline ONLY */}
+                {discSheets.length > 0 && (
                   <div className="px-4 py-3 bg-sky-50/40 border-b border-graphite-200 space-y-2">
-                    <div className="text-[11px] font-bold text-navy-900">
-                      Графические листы альбома РП марки {disc.code} (текстовые
-                      ведомости и спецификации автоматически отфильтрованы):
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="text-[11px] font-bold text-navy-900">
+                        Листы из альбома РП марки {disc.code}{" "}
+                        <span className="font-normal text-graphite-600">
+                          (берутся оригинальные страницы из вашего PDF, без
+                          дорисовки)
+                        </span>
+                      </div>
+                      {filteredOutCount > 0 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setShowAllPdfPagesByDisc((prev) => ({
+                              ...prev,
+                              [disc.id]: !prev[disc.id],
+                            }))
+                          }
+                          className="text-[11px] font-semibold text-sky-800 hover:text-navy-950 underline"
+                        >
+                          {showAllPages
+                            ? `Скрыть текстовые (${filteredOutCount})`
+                            : `Показать все страницы PDF (${discSheets.length})`}
+                        </button>
+                      )}
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
-                      {graphicSheets.map((sh) => (
+                      {displayedSheets.map((sh) => (
                         <div
                           key={sh.id}
                           className="rounded-lg border border-sky-200 bg-white p-2 space-y-1.5"
@@ -1752,12 +1978,6 @@ export function PtoSanaWorkspace() {
                           <BlueprintVectorPreview
                             sheet={sh}
                             albumCode={discAlbums[0]?.albumCode}
-                            designerOrg={
-                              state.project.authorSupervision.organization
-                            }
-                            designerLicense={
-                              state.project.authorSupervision.gslLicense
-                            }
                             compact
                           />
                           <div className="text-[11px] font-bold text-navy-950 leading-snug">
@@ -1787,13 +2007,17 @@ export function PtoSanaWorkspace() {
                         const closedCount = sub.items.filter((i) =>
                           Boolean(i.closedInAsrId)
                         ).length;
+                        const canBuildAsr =
+                          sub.items.length > 0 ||
+                          sub.linkedSheetIds.length > 0 ||
+                          hasUploadedAnyFile;
 
                         return (
                           <div
                             key={sub.id}
                             className="rounded-xl border border-graphite-200 overflow-hidden"
                           >
-                            {/* Subsection Action Header (Mobile-First 1-Click ASR!) */}
+                            {/* Subsection Action Header (Mobile-First 1-Click ASR + AVR!) */}
                             <div className="px-3.5 py-2.5 bg-graphite-50/90 border-b border-graphite-200 flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
                               <div className="space-y-1 min-w-0">
                                 <div className="flex flex-wrap items-center gap-2">
@@ -1834,8 +2058,8 @@ export function PtoSanaWorkspace() {
                                     ))}
                                   </select>
 
-                                  {/* Linked Graphic RP Sheets toggles */}
-                                  {graphicSheets.map((sh) => {
+                                  {/* Linked Real RP Sheets toggles */}
+                                  {displayedSheets.map((sh) => {
                                     const linked =
                                       sub.linkedSheetIds.includes(sh.id);
                                     return (
@@ -1867,25 +2091,144 @@ export function PtoSanaWorkspace() {
                                 </div>
                               </div>
 
-                              <button
-                                type="button"
-                                disabled={sub.items.length === 0}
-                                onClick={() => handleGenerateAsr(sub.id)}
-                                className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm shrink-0 disabled:opacity-45"
-                              >
-                                <FileCheck2 className="w-4 h-4" />
-                                <span>
-                                  Сформировать АСР
-                                  {checkedCount > 0 ? ` (${checkedCount})` : ""}
-                                </span>
-                              </button>
+                              <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setAddingItemSubId((prev) =>
+                                      prev === sub.id ? null : sub.id
+                                    )
+                                  }
+                                  className="inline-flex items-center gap-1 px-2.5 py-2 rounded-xl border border-graphite-300 bg-white hover:bg-graphite-100 text-navy-950 text-xs font-semibold"
+                                >
+                                  <Plus className="w-3.5 h-3.5" />
+                                  <span>Позиция</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={!canBuildAsr}
+                                  onClick={() => handleGenerateAsr(sub.id)}
+                                  className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm disabled:opacity-45"
+                                >
+                                  <FileCheck2 className="w-4 h-4" />
+                                  <span>
+                                    Сформировать АСР
+                                    {checkedCount > 0
+                                      ? ` (${checkedCount})`
+                                      : ""}
+                                  </span>
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={sub.items.length === 0}
+                                  onClick={() => {
+                                    setSelectedAvrSubIds((prev) =>
+                                      prev.includes(sub.id)
+                                        ? prev
+                                        : [...prev, sub.id]
+                                    );
+                                    setActiveTab("docs");
+                                  }}
+                                  className="inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-navy-900 hover:bg-navy-800 text-white text-xs font-bold shadow-sm disabled:opacity-45"
+                                >
+                                  <FileSpreadsheet className="w-3.5 h-3.5" />
+                                  <span>АВР</span>
+                                </button>
+                              </div>
                             </div>
+
+                            {/* Inline Quick Add Position Row */}
+                            {addingItemSubId === sub.id && (
+                              <div className="p-3 bg-sky-50/70 border-b border-sky-200 flex flex-wrap items-center gap-2 text-xs">
+                                <input
+                                  type="text"
+                                  value={manualItemCode}
+                                  onChange={(e) =>
+                                    setManualItemCode(e.target.value)
+                                  }
+                                  placeholder="Шифр (необяз.)"
+                                  className="w-28 px-2.5 py-1.5 rounded-lg border border-graphite-300 bg-white font-mono"
+                                />
+                                <input
+                                  type="text"
+                                  value={manualItemName}
+                                  onChange={(e) =>
+                                    setManualItemName(e.target.value)
+                                  }
+                                  placeholder="Наименование работы или материала..."
+                                  className="flex-1 min-w-[200px] px-2.5 py-1.5 rounded-lg border border-graphite-300 bg-white"
+                                />
+                                <input
+                                  type="number"
+                                  step="any"
+                                  value={manualItemQty}
+                                  onChange={(e) =>
+                                    setManualItemQty(e.target.value)
+                                  }
+                                  placeholder="Кол-во"
+                                  className="w-20 px-2.5 py-1.5 rounded-lg border border-graphite-300 bg-white font-mono"
+                                />
+                                <input
+                                  type="text"
+                                  value={manualItemUnit}
+                                  onChange={(e) =>
+                                    setManualItemUnit(e.target.value)
+                                  }
+                                  placeholder="Ед."
+                                  className="w-16 px-2.5 py-1.5 rounded-lg border border-graphite-300 bg-white"
+                                />
+                                <input
+                                  type="number"
+                                  step="100"
+                                  value={manualItemPrice}
+                                  onChange={(e) =>
+                                    setManualItemPrice(e.target.value)
+                                  }
+                                  placeholder="Цена ₸"
+                                  className="w-24 px-2.5 py-1.5 rounded-lg border border-graphite-300 bg-white font-mono"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleAddManualItem(disc.id, sub.id)
+                                  }
+                                  disabled={!manualItemName.trim()}
+                                  className="px-3 py-1.5 rounded-lg bg-navy-900 text-white font-semibold disabled:opacity-45"
+                                >
+                                  Добавить
+                                </button>
+                              </div>
+                            )}
 
                             {/* 9-Column SANA Items Table */}
                             {sub.items.length === 0 ? (
-                              <div className="p-4 text-center text-xs text-graphite-500">
-                                Позиций пока нет — загрузите смету SANA (Excel /
-                                PDF) в этот раздел.
+                              <div className="p-5 text-center space-y-2.5 bg-slate-50/50">
+                                <div className="text-xs text-graphite-600">
+                                  {hasUploadedAnyFile
+                                    ? "Альбом РП загружен! Вы уже можете нажать «Сформировать АСР» или добавить строки работ из сметы:"
+                                    : "Загрузите смету SANA (Excel / PDF) или добавьте позицию вручную — после этого сразу откроются АСР и АВР."}
+                                </div>
+                                <div className="flex flex-wrap items-center justify-center gap-2">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setUploadTargetDiscId(disc.id);
+                                      sanaUploadRef.current?.click();
+                                    }}
+                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold"
+                                  >
+                                    <Upload className="w-3.5 h-3.5" />
+                                    <span>Загрузить смету (Excel/PDF)</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setAddingItemSubId(sub.id)}
+                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-graphite-300 hover:border-navy-400 text-navy-950 text-xs font-semibold"
+                                  >
+                                    <Plus className="w-3.5 h-3.5" />
+                                    <span>Добавить позицию вручную</span>
+                                  </button>
+                                </div>
                               </div>
                             ) : (
                               <div className="overflow-x-auto">

@@ -5,6 +5,10 @@ const nextConfig = {
     serverComponentsExternalPackages: ["node:sqlite"],
   },
   webpack: (config, { isServer }) => {
+    config.resolve.alias = {
+      ...config.resolve.alias,
+      canvas: false,
+    };
     if (isServer) {
       config.externals = config.externals || [];
       config.externals.push("node:sqlite");

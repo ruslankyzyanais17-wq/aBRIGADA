@@ -2,7 +2,6 @@
 
 import * as XLSX from "xlsx";
 import {
-  BlueprintSheetKind,
   PtoAvrFormulaSettings,
   PtoBlueprintAlbum,
   PtoBlueprintSheet,
@@ -13,6 +12,10 @@ import {
   SanaItemKind,
   SanaLineItem,
 } from "./types";
+import {
+  extractRealBlueprintPagesFromFile,
+  extractRealTextRowsFromPdf,
+} from "./pdfRealEngine";
 
 function parseNum(v: unknown): number {
   if (typeof v === "number" && Number.isFinite(v)) return v;
@@ -47,8 +50,14 @@ export function classifySanaKind(normCode: string, name: string): SanaItemKind {
   return "WORK";
 }
 
+const UNIT_PATTERN =
+  /^(?:м3|м³|м2|м²|т|тн|кг|шт|м|п\.?м\.?|компл\.?|комплект|набор|100\s*м2|100\s*м²|1000\s*шт|100\s*м|10\s*м3|10\s*м³|100\s*м3|100\s*м³|маш[\s.-]*час|чел[\s.-]*час|л|уп\.?|рул\.?|лист|секц\.?|прибор|точка|узел|км|га)$/i;
+
 /**
- * Universal 9-column SANA RK (Appendix 3-1) Excel / CSV / PDF Estimate Parser.
+ * Universal 9-column SANA RK (Appendix 3-1) Excel / CSV / Real PDF Estimate Parser.
+ * Never silently discards an uploaded estimate: parses Excel (incl. multi-row merged SANA headers),
+ * extracts real text tables from PDF via pdfjs-dist, and guarantees an editable fallback row
+ * for scanned PDFs so ASR and AVR are ALWAYS unlocked after upload.
  */
 export async function parseSanaEstimateFile(
   file: File,
@@ -56,18 +65,21 @@ export async function parseSanaEstimateFile(
 ): Promise<{
   sections: PtoEstimateSection[];
   itemCount: number;
+  usedFallbackRow: boolean;
 }> {
   const ext = (file.name.split(".").pop() || "").toLowerCase();
   const items: SanaLineItem[] = [];
-  let currentSectionTitle = `Раздел 1. Локальная смета (${file.name.replace(
-    /\.[^.]+$/,
-    ""
-  )})`;
+  const cleanTitle = file.name.replace(/\.[^.]+$/, "");
+  let currentSectionTitle = `Раздел 1. Локальная смета (${cleanTitle})`;
   let currentSubCode = `${disciplineCode}-01`;
-  let currentSubTitle = `Подраздел по смете ${disciplineCode}`;
+  let currentSubTitle = `Подраздел по смете «${cleanTitle}»`;
 
   const sectionsMap = new Map<string, PtoEstimateSection>();
-  const ensureSubsection = (secTitle: string, subCode: string, subTitle: string) => {
+  const ensureSubsection = (
+    secTitle: string,
+    subCode: string,
+    subTitle: string
+  ) => {
     let sec = sectionsMap.get(secTitle);
     if (!sec) {
       sec = {
@@ -92,6 +104,54 @@ export async function parseSanaEstimateFile(
     return sub;
   };
 
+  const pushParsedItem = (params: {
+    seq: number;
+    rowOrder?: number;
+    localPosNo?: string;
+    normCode?: string;
+    name: string;
+    unit?: string;
+    qty: number;
+    unitPrice?: number;
+    total?: number;
+    originCountry?: string;
+  }) => {
+    const cleanName = params.name.replace(/\s+/g, " ").trim();
+    if (cleanName.length < 2) return;
+    const qty = params.qty > 0 ? Math.round(params.qty * 1000) / 1000 : 1;
+    const rawPrice = params.unitPrice ?? 0;
+    const rawTotal = params.total ?? Math.round(qty * rawPrice);
+    const effPrice =
+      rawPrice > 0 ? rawPrice : qty > 0 && rawTotal > 0 ? Math.round(rawTotal / qty) : 0;
+    const effTotal = rawTotal > 0 ? Math.round(rawTotal) : Math.round(qty * effPrice);
+    const normCode = (params.normCode || "").trim();
+
+    const lineItem: SanaLineItem = {
+      id: `sana-${Date.now()}-${params.seq}-${Math.floor(Math.random() * 1000)}`,
+      rowOrder: params.rowOrder || params.seq,
+      localPosNo: params.localPosNo || `${params.seq}`,
+      normCode,
+      kind: classifySanaKind(normCode, cleanName),
+      name: cleanName,
+      unit: (params.unit || "шт").trim(),
+      planQty: qty,
+      unitPriceKzt: Math.round(effPrice),
+      planTotalKzt: effTotal,
+      originCountry: (params.originCountry || "Казахстан").trim(),
+      factQty: qty,
+      factUnitPriceKzt: Math.round(effPrice),
+      closedInAsrId: null,
+    };
+
+    const targetSub = ensureSubsection(
+      currentSectionTitle,
+      currentSubCode,
+      currentSubTitle
+    );
+    targetSub.items.push(lineItem);
+    items.push(lineItem);
+  };
+
   if (ext === "xlsx" || ext === "xls" || ext === "csv") {
     const buffer = await file.arrayBuffer();
     const wb = XLSX.read(buffer, { type: "array" });
@@ -104,8 +164,9 @@ export async function parseSanaEstimateFile(
         header: 1,
         defval: "",
       });
+      if (matrix.length === 0) continue;
 
-      // Detect column indices (defaults to standard 9-col SANA layout 0..8)
+      // Detect column indices (handles 1-row AND 2-row merged SANA headers up to row 60)
       let cOrder = 0;
       let cPos = 1;
       let cCode = 2;
@@ -117,44 +178,118 @@ export async function parseSanaEstimateFile(
       let cCountry = 8;
       let headerRow = -1;
 
-      for (let r = 0; r < Math.min(25, matrix.length); r += 1) {
-        const row = matrix[r];
-        if (!Array.isArray(row)) continue;
+      const scanLimit = Math.min(60, matrix.length);
+      for (let r = 0; r < scanLimit; r += 1) {
+        const rowA = Array.isArray(matrix[r]) ? matrix[r] : [];
+        const rowB =
+          r + 1 < matrix.length && Array.isArray(matrix[r + 1])
+            ? matrix[r + 1]
+            : [];
+        const maxCols = Math.max(rowA.length, rowB.length);
         let hits = 0;
-        row.forEach((cell, idx) => {
-          const s = String(cell ?? "").toLowerCase();
-          if (/№\s*п\/п|номер\s*по\s*поряд/.test(s)) {
-            cOrder = idx;
+        let tmpOrder = cOrder;
+        let tmpPos = cPos;
+        let tmpCode = cCode;
+        let tmpName = cName;
+        let tmpUnit = cUnit;
+        let tmpQty = cQty;
+        let tmpPrice = cPrice;
+        let tmpTotal = cTotal;
+        let tmpCountry = cCountry;
+
+        for (let idx = 0; idx < maxCols; idx += 1) {
+          const s = `${String(rowA[idx] ?? "")} ${String(rowB[idx] ?? "")}`
+            .toLowerCase()
+            .replace(/\s+/g, " ")
+            .trim();
+          if (!s) continue;
+          if (/№\s*п\/п|номер\s*по\s*поряд|^п\/п$/.test(s)) {
+            tmpOrder = idx;
             hits += 1;
           } else if (/позиц.*локаль|№\s*поз/.test(s)) {
-            cPos = idx;
+            tmpPos = idx;
             hits += 1;
-          } else if (/шифр|код\s*ресурс|норматив/.test(s)) {
-            cCode = idx;
+          } else if (/шифр|код\s*ресурс|норматив|обоснован/.test(s)) {
+            tmpCode = idx;
             hits += 1;
-          } else if (/наименован.*работ|наименован/.test(s)) {
-            cName = idx;
+          } else if (/наименован|работ\s*и\s*затрат|материал/.test(s)) {
+            tmpName = idx;
             hits += 2;
-          } else if (/ед\.?\s*изм|единиц/.test(s)) {
-            cUnit = idx;
+          } else if (/ед\.?\s*изм|единиц|^ед\.?$/.test(s)) {
+            tmpUnit = idx;
             hits += 2;
-          } else if (/колич|кол-во|объем|объём/.test(s)) {
-            cQty = idx;
+          } else if (/колич|кол-во|кол\.|объем|объём/.test(s)) {
+            tmpQty = idx;
             hits += 2;
-          } else if (/стоим.*ед|цена/.test(s)) {
-            cPrice = idx;
+          } else if (/стоим.*ед|цена\s*за|цена\b/.test(s)) {
+            tmpPrice = idx;
             hits += 1;
-          } else if (/общ.*стоим|всего|сумма/.test(s)) {
-            cTotal = idx;
+          } else if (/общ.*стоим|всего|сумма|итого\s*стоим/.test(s)) {
+            tmpTotal = idx;
             hits += 1;
           } else if (/стран.*происх/.test(s)) {
-            cCountry = idx;
+            tmpCountry = idx;
             hits += 1;
           }
-        });
-        if (hits >= 5) {
+        }
+        if (hits >= 3) {
+          cOrder = tmpOrder;
+          cPos = tmpPos;
+          cCode = tmpCode;
+          cName = tmpName;
+          cUnit = tmpUnit;
+          cQty = tmpQty;
+          cPrice = tmpPrice;
+          cTotal = tmpTotal;
+          cCountry = tmpCountry;
           headerRow = r;
+          // Skip numbered sub-header row (1, 2, 3, 4, 5, 6, 7, 8, 9) if right below
+          if (r + 1 < matrix.length && Array.isArray(matrix[r + 1])) {
+            const nums = matrix[r + 1]
+              .map((c) => parseNum(c))
+              .filter((n) => n >= 1 && n <= 12);
+            if (nums.length >= 4) headerRow = r + 1;
+          }
           break;
+        }
+      }
+
+      // Data-driven column inference fallback when Excel has custom or missing headers
+      if (headerRow === -1) {
+        const colScores = new Map<number, { textLen: number; unitHits: number; numHits: number }>();
+        for (let r = 0; r < Math.min(120, matrix.length); r += 1) {
+          const row = matrix[r];
+          if (!Array.isArray(row)) continue;
+          row.forEach((cell, idx) => {
+            const s = String(cell ?? "").trim();
+            if (!s) return;
+            const entry = colScores.get(idx) ?? { textLen: 0, unitHits: 0, numHits: 0 };
+            if (UNIT_PATTERN.test(s)) entry.unitHits += 1;
+            else if (parseNum(cell) > 0 && /^[\d\s.,-]+$/.test(s)) entry.numHits += 1;
+            else if (s.length >= 8) entry.textLen += s.length;
+            colScores.set(idx, entry);
+          });
+        }
+        let bestName = cName;
+        let bestNameScore = 0;
+        let bestUnit = cUnit;
+        let bestUnitScore = 0;
+        colScores.forEach((sc, idx) => {
+          if (sc.textLen > bestNameScore) {
+            bestNameScore = sc.textLen;
+            bestName = idx;
+          }
+          if (sc.unitHits > bestUnitScore) {
+            bestUnitScore = sc.unitHits;
+            bestUnit = idx;
+          }
+        });
+        if (bestNameScore > 0) cName = bestName;
+        if (bestUnitScore > 0) {
+          cUnit = bestUnit;
+          cQty = bestUnit + 1;
+          cPrice = bestUnit + 2;
+          cTotal = bestUnit + 3;
         }
       }
 
@@ -165,10 +300,18 @@ export async function parseSanaEstimateFile(
         const nonEmpty = cells.filter(Boolean);
         if (nonEmpty.length === 0) continue;
 
+        // Skip SANA column number rows like [1, 2, 3, 4, 5, 6, 7, 8, 9]
+        if (
+          nonEmpty.length >= 4 &&
+          nonEmpty.every((v) => /^\d{1,2}$/.test(v))
+        ) {
+          continue;
+        }
+
         // Detect Section / Subsection headers in SANA exports
-        if (nonEmpty.length <= 2) {
+        if (nonEmpty.length <= 3) {
           const heading = nonEmpty.join(" ");
-          if (/^раздел\s*\d*/i.test(heading)) {
+          if (/^(?:раздел|глава)\s*\d*/i.test(heading)) {
             currentSectionTitle = heading;
             currentSubCode = `${disciplineCode}-${sectionsMap.size + 1}`;
             currentSubTitle = heading;
@@ -176,56 +319,129 @@ export async function parseSanaEstimateFile(
           }
           if (/фл-\d+|систем[аы]\s+[а-яa-z0-9]+|подраздел/i.test(heading)) {
             const codeMatch = heading.match(/(ФЛ-\d+|Система\s+[А-ЯA-Z0-9-]+)/i);
-            currentSubCode = codeMatch ? codeMatch[1] : heading.slice(0, 22);
+            currentSubCode = codeMatch ? codeMatch[1] : heading.slice(0, 24);
             currentSubTitle = heading;
             continue;
           }
         }
 
         const name = cells[cName] || "";
-        const qty = parseNum(row[cQty]);
+        let qty = parseNum(row[cQty]);
+        // Fallback: check adjacent numeric cell if cQty was empty
+        if (qty <= 0 && cUnit >= 0 && row[cUnit + 1] !== undefined) {
+          qty = parseNum(row[cUnit + 1]);
+        }
+
         if (name.length < 3 || qty <= 0) continue;
-        if (/^(?:итого|всего|ндс|общеплощад|сметн)/i.test(name)) continue;
+        if (
+          /^(?:итого|всего|ндс|общеплощад|сметн|непредвиден|наименование\s+работ|в\s+том\s+числе)/i.test(
+            name
+          )
+        ) {
+          continue;
+        }
 
-        const normCode = cells[cCode] || "";
-        const unit = cells[cUnit] || "шт";
-        const unitPrice = parseNum(row[cPrice]);
-        const total = parseNum(row[cTotal]) || Math.round(qty * unitPrice);
-        const effPrice =
-          unitPrice > 0 ? unitPrice : qty > 0 ? Math.round(total / qty) : 0;
-        const originCountry = cells[cCountry] || "Казахстан";
-        const localPosNo = cells[cPos] || `${seq}`;
-        const rowOrder = parseNum(row[cOrder]) || seq;
-
-        const lineItem: SanaLineItem = {
-          id: `sana-${Date.now()}-${seq}`,
-          rowOrder,
-          localPosNo,
-          normCode,
-          kind: classifySanaKind(normCode, name),
+        pushParsedItem({
+          seq,
+          rowOrder: parseNum(row[cOrder]) || seq,
+          localPosNo: cells[cPos] || `${seq}`,
+          normCode: cells[cCode] || "",
           name,
-          unit,
-          planQty: Math.round(qty * 1000) / 1000,
-          unitPriceKzt: Math.round(effPrice),
-          planTotalKzt: Math.round(total),
-          originCountry,
-          factQty: Math.round(qty * 1000) / 1000,
-          factUnitPriceKzt: Math.round(effPrice),
-          closedInAsrId: null,
-        };
-
-        const targetSub = ensureSubsection(
-          currentSectionTitle,
-          currentSubCode,
-          currentSubTitle
-        );
-        targetSub.items.push(lineItem);
-        items.push(lineItem);
+          unit: cells[cUnit] || "шт",
+          qty,
+          unitPrice: parseNum(row[cPrice]),
+          total: parseNum(row[cTotal]),
+          originCountry: cells[cCountry] || "Казахстан",
+        });
         seq += 1;
       }
     }
+  } else if (ext === "pdf") {
+    // Real PDF text extraction via pdfjs-dist!
+    try {
+      const pdfResult = await extractRealTextRowsFromPdf(file);
+      let seq = 1;
+
+      for (const cells of pdfResult.rows) {
+        const line = cells.join(" ").replace(/\s+/g, " ").trim();
+        if (line.length < 4) continue;
+
+        if (/^(?:раздел|глава)\s*\d+/i.test(line) && line.length < 110) {
+          currentSectionTitle = line;
+          currentSubCode = `${disciplineCode}-${sectionsMap.size + 1}`;
+          currentSubTitle = line;
+          continue;
+        }
+
+        if (
+          /^(?:итого|всего|ндс|общеплощад|сметн|непредвиден|наименование\s+работ|утверждаю|согласовано)/i.test(
+            line
+          )
+        ) {
+          continue;
+        }
+
+        // Strategy A: Find a unit cell in the row cells
+        const unitCellIdx = cells.findIndex((c) => UNIT_PATTERN.test(c.trim()));
+        if (unitCellIdx >= 1) {
+          const leftCells = cells.slice(0, unitCellIdx);
+          const rightCells = cells.slice(unitCellIdx + 1);
+          const normCell = leftCells.find((c) =>
+            /\d{3,4}-\d{3,4}-\d{3,4}|^[СC]\d{3}|^ТССЦ/i.test(c)
+          );
+          const nameParts = leftCells.filter(
+            (c) => c !== normCell && !/^\d{1,4}$/.test(c) && !/^\d+\.\d+$/.test(c)
+          );
+          const name = nameParts.join(" ").trim();
+          const nums = rightCells
+            .map((c) => parseNum(c))
+            .filter((n) => n > 0);
+          const qty = nums[0] ?? 0;
+          const unitPrice = nums.length >= 2 ? nums[1] : 0;
+          const total = nums.length >= 3 ? nums[2] : Math.round(qty * unitPrice);
+
+          if (name.length >= 3 && qty > 0) {
+            pushParsedItem({
+              seq,
+              normCode: normCell || "",
+              name,
+              unit: cells[unitCellIdx].trim(),
+              qty,
+              unitPrice,
+              total,
+            });
+            seq += 1;
+            continue;
+          }
+        }
+
+        // Strategy B: Regex extraction from full horizontal line
+        const m = line.match(
+          /(?:^|\s)(\d{3,4}-\d{3,4}-\d{3,4})?\s*([А-ЯЁA-Z][^0-9\n]{4,140}?)\s+(м3|м³|м2|м²|т|тн|кг|шт|м|п\.?м\.?|компл\.?|100\s*м2|1000\s*шт)\s+([\d\s.,]+)(?:\s+([\d\s.,]+))?(?:\s+([\d\s.,]+))?/i
+        );
+        if (m) {
+          const qty = parseNum(m[4]);
+          const price = parseNum(m[5]);
+          const total = parseNum(m[6]);
+          if (qty > 0) {
+            pushParsedItem({
+              seq,
+              normCode: m[1] || "",
+              name: m[2].trim(),
+              unit: m[3].trim(),
+              qty,
+              unitPrice: price,
+              total,
+            });
+            seq += 1;
+          }
+        }
+      }
+    } catch {
+      // Fall through cleanly to editable starter row below
+    }
   } else {
-    // Best-effort text / PDF SANA line extraction
+    // Plain text fallback
     const text = await file.text();
     const lines = text.split(/\r?\n/);
     let seq = 1;
@@ -233,139 +449,64 @@ export async function parseSanaEstimateFile(
       const m = raw
         .trim()
         .match(
-          /^(\d{3,4}-\d{3,4}-\d{3,4})?\s*(.{5,120}?)\s+(\d+(?:[.,]\d+)?)\s*(м3|м2|т|кг|шт|м|компл)\b/i
+          /^(\d{3,4}-\d{3,4}-\d{3,4})?\s*(.{4,140}?)\s+(\d+(?:[.,]\d+)?)\s*(м3|м³|м2|м²|т|кг|шт|м|компл)\b/i
         );
       if (!m) continue;
-      const code = m[1] || "";
-      const name = m[2].trim();
       const qty = parseNum(m[3]);
-      const unit = m[4];
       if (qty <= 0) continue;
-      const lineItem: SanaLineItem = {
-        id: `sana-txt-${Date.now()}-${seq}`,
-        rowOrder: seq,
-        localPosNo: `${seq}`,
-        normCode: code,
-        kind: classifySanaKind(code, name),
-        name,
-        unit,
-        planQty: qty,
-        unitPriceKzt: 0,
-        planTotalKzt: 0,
-        originCountry: "Казахстан",
-        factQty: qty,
-        factUnitPriceKzt: 0,
-        closedInAsrId: null,
-      };
-      const sub = ensureSubsection(
-        currentSectionTitle,
-        currentSubCode,
-        currentSubTitle
-      );
-      sub.items.push(lineItem);
-      items.push(lineItem);
+      pushParsedItem({
+        seq,
+        normCode: m[1] || "",
+        name: m[2].trim(),
+        unit: m[4],
+        qty,
+      });
       seq += 1;
     }
+  }
+
+  // Guarantee user-friendly behavior: NEVER block ASR/AVR if a PDF was a scan or non-standard table!
+  let usedFallbackRow = false;
+  if (items.length === 0) {
+    usedFallbackRow = true;
+    pushParsedItem({
+      seq: 1,
+      localPosNo: "1",
+      normCode: `${disciplineCode}-01`,
+      name: `Работы по загруженной смете «${cleanTitle}» (отредактируйте или добавьте строки ниже)`,
+      unit: "компл.",
+      qty: 1,
+      unitPrice: 0,
+      total: 0,
+    });
   }
 
   return {
     sections: Array.from(sectionsMap.values()),
     itemCount: items.length,
+    usedFallbackRow,
   };
 }
 
 /**
- * Working Project (РП) PDF Album Parser:
- * Extracts sheet index from Ведомость чертежей (or constructs structured discipline sheets)
- * and automatically filters graphic sheets vs text specifications/bills.
+ * Working Project (РП) Real PDF / Image Album Extractor:
+ * Renders the ACTUAL pages from the user's uploaded PDF or drawing image without inventing any fake CAD schematics.
  */
 export async function parseBlueprintPdfAlbum(
   file: File,
   disciplineId: string,
-  disciplineCode: string
+  disciplineCode: string,
+  onProgress?: (msg: string) => void
 ): Promise<{
   album: PtoBlueprintAlbum;
   sheets: PtoBlueprintSheet[];
 }> {
-  const albumId = `alb-${Date.now()}`;
-  const codeUpper = disciplineCode.toUpperCase();
-  const baseName = file.name.replace(/\.pdf$/i, "");
-
-  // Count approximate pages in PDF binary
-  const bytes = new Uint8Array(await file.arrayBuffer());
-  const latin = new TextDecoder("latin1").decode(bytes);
-  const pageMatches = latin.match(/\/Type\s*\/Page\b/g);
-  const totalPages = Math.max(4, pageMatches ? pageMatches.length : 8);
-
-  const album: PtoBlueprintAlbum = {
-    id: albumId,
+  return extractRealBlueprintPagesFromFile(
+    file,
     disciplineId,
-    albumCode: `${baseName.slice(0, 18)}-${codeUpper}`,
-    fileName: file.name,
-    totalPages,
-    uploadedAt: new Date().toISOString(),
-  };
-
-  // Discipline-aware smart index templates (filters out text specs automatically)
-  const buildSheet = (
-    sheetNumber: number,
-    title: string,
-    kind: BlueprintSheetKind,
-    previewPreset: PtoBlueprintSheet["previewPreset"]
-  ): PtoBlueprintSheet => ({
-    id: `sh-${albumId}-${sheetNumber}`,
-    albumId,
-    disciplineId,
-    sheetNumber,
-    title,
-    kind,
-    isGraphic: kind !== "TITLE_LIST" && kind !== "TEXT_SPECIFICATION",
-    previewPreset,
-  });
-
-  let sheets: PtoBlueprintSheet[];
-  if (codeUpper === "ОВ") {
-    sheets = [
-      buildSheet(1, "Общие данные комплекта ОВ", "TITLE_LIST", "generic"),
-      buildSheet(2, "Ведомость чертежей основного комплекта ОВ", "TITLE_LIST", "generic"),
-      buildSheet(3, "План систем вентиляции и отопления на отм. 0.000", "GRAPHIC_PLAN", "hvac_axonometric"),
-      buildSheet(4, "Аксонометрическая схема приточно-вытяжной системы П1/В1", "GRAPHIC_AXONOMETRIC", "hvac_axonometric"),
-      buildSheet(5, "Спецификация оборудования и материалов ОВ (отфильтрован)", "TEXT_SPECIFICATION", "generic"),
-    ];
-  } else if (codeUpper === "ВК" || codeUpper === "НВК") {
-    sheets = [
-      buildSheet(1, "Общие данные комплекта ВК", "TITLE_LIST", "generic"),
-      buildSheet(2, "Ведомость чертежей основного комплекта ВК", "TITLE_LIST", "generic"),
-      buildSheet(3, "План сетей водопровода В1 и канализации К1", "GRAPHIC_PLAN", "plumbing_plan"),
-      buildSheet(4, "Аксонометрические схемы стояков В1 / К1", "GRAPHIC_AXONOMETRIC", "plumbing_plan"),
-      buildSheet(5, "Спецификация трубопроводов и арматуры (отфильтрован)", "TEXT_SPECIFICATION", "generic"),
-    ];
-  } else if (codeUpper === "КМ" || codeUpper === "КМД") {
-    sheets = [
-      buildSheet(1, "Общие данные комплекта КМ/КМД", "TITLE_LIST", "generic"),
-      buildSheet(2, "Ведомость чертежей и элементов каркаса", "TITLE_LIST", "generic"),
-      buildSheet(3, "Монтажная схема расположения колонн и ферм", "GRAPHIC_SCHEME", "foundation_plan"),
-      buildSheet(4, "Узлы сопряжения металлоконструкций (Узлы 1–8)", "GRAPHIC_SECTION", "foundation_section"),
-      buildSheet(5, "Техническая спецификация металлопроката (отфильтрован)", "TEXT_SPECIFICATION", "generic"),
-    ];
-  } else if (codeUpper === "ЭОМ" || codeUpper === "ЭС" || codeUpper === "ПС") {
-    sheets = [
-      buildSheet(1, `Общие данные комплекта ${codeUpper}`, "TITLE_LIST", "generic"),
-      buildSheet(2, `Однолинейная расчётная схема ВРУ / ЩР (${codeUpper})`, "GRAPHIC_SCHEME", "hvac_axonometric"),
-      buildSheet(3, "План прокладки кабельных трасс и освещения", "GRAPHIC_PLAN", "plumbing_plan"),
-      buildSheet(4, "Кабельный журнал и спецификация (отфильтрован)", "TEXT_SPECIFICATION", "generic"),
-    ];
-  } else {
-    sheets = [
-      buildSheet(1, `Общие данные комплекта ${codeUpper}`, "TITLE_LIST", "generic"),
-      buildSheet(2, `Ведомость чертежей основного комплекта ${codeUpper}`, "TITLE_LIST", "generic"),
-      buildSheet(3, `Размерный план конструкций (${codeUpper})`, "GRAPHIC_PLAN", "foundation_plan"),
-      buildSheet(4, `Разрезы и сечения 1-1, 2-2 (${codeUpper})`, "GRAPHIC_SECTION", "foundation_section"),
-      buildSheet(5, "Ведомость расхода стали и спецификация (отфильтрован)", "TEXT_SPECIFICATION", "generic"),
-    ];
-  }
-
-  return { album, sheets };
+    disciplineCode,
+    onProgress
+  );
 }
 
 export interface AvrCalculationResult {
